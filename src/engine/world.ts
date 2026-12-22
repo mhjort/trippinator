@@ -6,6 +6,7 @@ import { MOODS, MOST_PAGES, type Page, type Scene, TURN } from "./pages.ts";
 import { type Answer, type Outcome, type Problem, stepProblem, type Use } from "./problem.ts";
 import { type Leaving, type Lens, linkTo, look, stepGate, type Way } from "./gate.ts";
 import { carry, type Form, guessForm, PACE, shapeAs } from "./form.ts";
+import { embody, guessLife, linesOf, stepLife } from "./life.ts";
 import { hang, isRound, radius, stepBall } from "./physics.ts";
 import { LOOKS, RESTYLE, type Style } from "./styles.ts";
 import { addWish, type Place, settle, stepWishes, type Wish } from "./wishes.ts";
@@ -27,11 +28,13 @@ export type Input =
   | { type: "undo" }
   | { type: "redo" }
   /** `roll`: a round character is a ball. Older logs do not have it. */
-  | { type: "go"; roll?: boolean; forms?: boolean }
+  | { type: "go"; roll?: boolean; forms?: boolean; lively?: boolean }
   /** The person has finished drawing: no need to wait for one more stroke. */
   | { type: "done" }
   /** What the drawing is: a car, a ship, a bird. */
   | { type: "form"; form: Form }
+  /** What a thing in the world is. Null: only a thing, which stands still. */
+  | { type: "enliven"; thing: number; form: Form | null }
   | { type: "physics"; on: boolean }
   /** From logs of the time when the page had buttons for it. Nobody steers the character now. */
   | { type: "act"; act: Act }
@@ -51,7 +54,7 @@ export type Input =
   | { type: "move_hero"; move: Act | "jump" | "turn" }
   | { type: "emote"; emote: Emote }
   /** Points run from 0 to 100, with 100 at the ground. */
-  | { type: "drop"; strokes: Stroke[]; size: number; where: "ahead" | "behind"; count?: number; treasure?: boolean }
+  | { type: "drop"; strokes: Stroke[]; size: number; where: "ahead" | "behind"; count?: number; treasure?: boolean; form?: Form }
   /** Strokes are numbered from 1, as in the labelled picture. */
   | { type: "fix_rig"; changes: { stroke: number; part: Part }[] }
   /** New lines on the character. Points are percentages of the character picture. */
@@ -77,7 +80,7 @@ export const EMOTES = ["heart", "question", "surprise", "music", "sleep", "sweat
 export type Emote = (typeof EMOTES)[number];
 
 /** What the page, not the person, sends, plus what the agent sends. These do not count as being active. */
-const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch", "offer", "page", "problem", "answer", "wish_done", "style", "physics", "form", "done"];
+const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch", "offer", "page", "problem", "answer", "wish_done", "style", "physics", "form", "enliven", "done"];
 /** Seconds of silence after which the agent hears about it. After the last one it is left in peace. */
 const QUIET = [40, 120];
 
@@ -136,6 +139,11 @@ export interface Prop {
   treasure?: boolean;
   /** The proposal that made it. */
   owner?: string;
+  /** It lives: its body, where it wants to be beside the character, where it was and how fast it is. See life.ts. */
+  body?: Hero;
+  plan?: { off: number; until: number; go: boolean; pan: number };
+  was?: number;
+  speed?: number;
   /** Its entry in the list of drawn objects. */
   from?: Drawn;
 }
@@ -145,6 +153,7 @@ interface Drawn {
   pan: number;
   treasure?: boolean;
   by?: "human" | "agent";
+  form?: Form;
   problem?: Pick<Problem, "text" | "tries">;
 }
 
@@ -277,6 +286,8 @@ export class World {
   style: Style = "scribble";
   /** The character rolls on this page. */
   physics = false;
+  /** Do things that are drawn later come alive, too? Not in old logs. */
+  private lively = false;
   /** What kind of body the character has, on every page. Null: two legs, or hopping. */
   form: Form | null = null;
   /** The style is changing: from which one, and since when. */
@@ -365,10 +376,15 @@ export class World {
       case "go":
         if (this.mode !== "draw" || !this.strokes.length) return;
         this.go();
+        this.lively = !!i.lively;
         if (i.roll && this.hero && isRound(this.hero)) this.physics = true;
         else if (i.forms && this.hero) this.setForm(guessForm(this.hero));
         this.born();
         return;
+      case "enliven": {
+        const o = this.props.find((o) => o.id === i.thing);
+        return o && this.enliven(o, i.form);
+      }
       case "done": return this.finish();
       case "form": return this.setForm(i.form);
       case "physics": return this.setPhysics(i.on);
@@ -662,7 +678,7 @@ export class World {
     }
   }
 
-  private drop({ strokes, size, where, count = 1, treasure = false }: Extract<Input, { type: "drop" }>) {
+  private drop({ strokes, size, where, count = 1, treasure = false, form }: Extract<Input, { type: "drop" }>) {
     const h = this.hero;
     if (this.mode !== "live" || !h) return;
     const k = size / 100, first = h.x + h.face * this.W * (where === "ahead" ? 0.35 : -0.25);
@@ -672,7 +688,8 @@ export class World {
       const ss = strokes.map((s) => ({ ...s, p: through(...s.p.map((q): Point => [x + (q[0] - 50) * k, 30 + q[1] * k])) }));
       const from: Drawn = { ss, pan: this.pan, treasure, by: "agent" };
       this.drawn.push(from);
-      Object.assign(this.addProp(ss), { treasure, from, by: "agent" });
+      const o = Object.assign(this.addProp(ss), { treasure, from, by: "agent" as const });
+      if (form && !treasure) this.enliven(o, form);
     }
     if (treasure && this.goal) this.goal.total += count;
   }
@@ -849,13 +866,14 @@ export class World {
       }
     }
     for (const o of this.props.toReversed()) {
-      const f = fillAt(o.ss, [at[0] - o.x, at[1] - o.y]);
+      const f = fillAt(o.ss, [(at[0] - o.x) * (o.body?.face ?? 1), at[1] - o.y]);
       if (!f) continue;
       if (o.from) {
         const b = box(o.from.ss), patch = "patch" in f && { patch: f.patch.map((q): Point => [q[0] + b.cx, q[1] + b.b]) };
         o.from.ss = filled(o.from.ss, patch || f, c);
       }
       o.ss = filled(o.ss, f, c);
+      if (o.body) this.enliven(o, o.body.form!);
       this.objectTouched = { what: "coloured", at: this.T + 1.5 };
       return;
     }
@@ -927,7 +945,7 @@ export class World {
       }
     }
     if (phase === "tap") return;
-    const gone = this.props.filter((o) => o !== this.egg?.prop && touched(lines(o.ss), path.map((q): Point => [q[0] - o.x, q[1] - o.y]), 8).length);
+    const gone = this.props.filter((o) => o !== this.egg?.prop && touched(lines(o.ss, linesOf(o, this.T)), path.map((q): Point => [q[0] - o.x, q[1] - o.y]), 8).length);
     if (!gone.length) return;
     this.props = this.props.filter((o) => !gone.includes(o));
     this.drawn = this.drawn.filter((d) => !gone.some((o) => o.from === d));
@@ -1016,9 +1034,11 @@ export class World {
     this.drawn.push(from);
     const o = this.addProp(ss);
     Object.assign(o, { from, by: "human" });
-    if (this.physics && !this.origin) hang(o, ss);
+    const form = this.lively ? guessLife(ss) : null;
+    if (form) this.enliven(o, form);
+    else if (this.physics && !this.origin) hang(o, ss);
     this.say("Into the world it goes", "Draw more, tap your character, or watch how it all began.");
-    this.onEvent({ type: "object_drawn", strokes: ss.length, width: Math.round(o.w), height: Math.round(o.h), thing: o.id, ...this.unsolved });
+    this.onEvent({ type: "object_drawn", strokes: ss.length, width: Math.round(o.w), height: Math.round(o.h), thing: o.id, ...(form && { moves_as: form }), ...this.unsolved });
   }
 
   private go() {
@@ -1027,6 +1047,21 @@ export class World {
   }
 
   private isBorn = false;
+  private enliven(o: Prop, form: Form | null) {
+    if (o.from) o.from.form = form ?? undefined;
+    if (!form) {
+      if (o.body && !o.held && !o.vy) Object.assign(o, { y: Math.min(o.y, this.G - 1), vy: 1 });
+      o.body = undefined;
+      return;
+    }
+    const { face = 1, t = 0, way = 0, alt = 0 } = o.body ?? {};
+    o.body = Object.assign(embody(o.ss, form), { face, t, way, alt });
+    if (o.solid) Object.assign(o, { solid: false, vy: 1 });
+  }
+  chance() {
+    return this.random();
+  }
+
   private born() {
     if (!this.hero || this.isBorn) return;
     this.isBorn = true;
@@ -1334,10 +1369,14 @@ export class World {
       }
       o.sq *= Math.exp(-dt * 8);
       const h = this.hero;
-      if (!h || !(o.held || o.follows)) continue;
+      if (!h || !(o.held || o.follows)) {
+        if (o.body) stepLife(this, o, dt);
+        continue;
+      }
       if (o.held === "head") Object.assign(o, { x: h.x, y: h.y - h.h * h.k - h.bob + 6, vy: 0 });
       if (o.held === "feet") Object.assign(o, { x: h.x, y: h.y + this.perch, vy: 0 });
       if (o.follows) o.x += (h.x - h.face * ((h.w * h.k + o.w) / 2 + 24) - o.x) * Math.min(1, dt * 2.5);
+      if (o.body) stepLife(this, o, dt);
     }
   }
 
@@ -1447,7 +1486,7 @@ export class World {
   /** Jump over the thing ahead, or turn back when it is too tall. */
   private meetProps(h: Hero, half: number) {
     for (const o of this.props) {
-      if (o === this.leaving?.door || o.treasure || o.vy || o.y < this.G || o.free || o.follows || o === this.answer?.thing || (o === this.problem?.prop && !this.problem.solved && !this.leaving)) continue;
+      if (o === this.leaving?.door || o.treasure || o.vy || o.y < this.G || o.free || o.follows || (o.body && o !== this.problem?.prop) || o === this.answer?.thing || (o === this.problem?.prop && !this.problem.solved && !this.leaving)) continue;
       const gap = (o.x - h.x) * h.face - o.w / 2 - half;
       if (gap >= 14 || gap <= -half || (o.x - h.x) * h.face <= 0) continue;
       if (o.h + 12 < (h.alt ?? 0)) continue; // it flies over that
@@ -1503,6 +1542,7 @@ export class World {
       then((2600 + i * 1400) / 1000, () => {
         d.pan = this.pan;
         const o = Object.assign(this.addProp(d.ss), { treasure: d.treasure, from: d, by: d.by });
+        if (d.form) this.enliven(o, d.form);
         if (d.problem && d === this.drawn.findLast((e) => e.problem)) this.block(o, d.problem.text, d.problem.tries);
       }),
     );

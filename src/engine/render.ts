@@ -710,7 +710,10 @@ export function drawPage(g: Pen, w: World) {
     if (o.tilt) g.rotate(o.tilt);
     const k = o.k ?? 1;
     g.scale((1 + o.sq) * k * (o.kx ?? 1), (1 - o.sq) * k * (o.ky ?? 1));
-    drawStrokes(g, w, o.ss, PEN, 30);
+    if (o.body) {
+      g.translate(-o.x, -o.y);
+      drawHero(g, w, { ...o.body, x: o.x, y: o.y + (o.body.alt ?? 0) });
+    } else drawStrokes(g, w, o.ss, PEN, 30);
     g.restore();
   }
   if (w.hero && w.mode === "live" && !w.away) drawHero(g, w, w.hero);

@@ -92,3 +92,10 @@ export const cast: Record<string, { sketch: Sketch; seen: string; object: Sketch
     talk: "nobody has ever told her about ceilings",
   },
 };
+
+// The second drawing is something that moves by itself.
+cast.catAndCar = {
+  ...cast.cat,
+  object: [["Red", l([660, 480], [660, 440], [700, 435], [720, 405], [780, 405], [800, 435], [830, 445], [830, 480], [660, 480])], ["Ink", o(695, 482, 18)], ["Ink", o(795, 482, 18)]],
+};
+cast.robotAndBird = { ...cast.robot, object: [["Blue", o(760, 320, 40, 24)], ["Blue", o(808, 296, 16)], ["Ink", l([755, 312], [720, 260], [700, 280])], ["Red", l([824, 296], [840, 300], [824, 304])]] };

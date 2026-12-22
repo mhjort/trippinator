@@ -251,3 +251,12 @@ The drawing may be a person, an animal, a car, a ship, something that flies, a s
 - The canvas just takes no steps. The log counts steps, not time, so a replay is exact and has no pauses in it.
 - When the wait is over the drawing lands at once (input `done`), instead of after the engine's own 0.85 seconds.
 - The agent can still talk and act during the pause. Its page waits until the drawing is done.
+
+## 17. Things live, too
+
+- A car, a ship, an animal, a snake or a person that is drawn later comes alive by itself (`src/engine/life.ts`). It has a body like the character's own, so there is one way of moving, not two.
+- **The guess is stricter than for the character.** A table has four legs, glasses are two circles, and a rope is a wave. What is not sure stays a thing, and the agent wakes it with `act` and `thing`, or makes it stand still again.
+- It stays near the character and keeps up with it, because something that drives off for good is lost. It is not in the way, so nobody has to jump over it all the time.
+- It holds still when it is the answer to a problem, or a door. Its wheels and legs follow from how far it really moved, so they also turn when the character rides it.
+- It belongs to its page and does not come along to the next one.
+- Only sessions started with `lively` do this, so old logs replay as before.

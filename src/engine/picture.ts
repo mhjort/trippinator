@@ -27,7 +27,7 @@ export function summary(w: World) {
     },
     goal: w.goal,
     problem: w.problem && !w.problem.solved ? w.problem.text : null,
-    things: w.props.slice(-8).map((o) => `${o.id}: ${o === w.problem?.prop && !w.problem.solved ? "the problem" : `by ${o.by ?? "an idea"}`}, ${Math.round(o.w)}x${Math.round(o.h)}`),
+    things: w.props.slice(-8).map((o) => `${o.id}: ${o === w.problem?.prop && !w.problem.solved ? "the problem" : `by ${o.by ?? "an idea"}`}, ${Math.round(o.w)}x${Math.round(o.h)}${o.body ? `, moves as ${o.body.form}` : ""}`),
     switched_on: [...w.on],
     on_offer: w.offer?.pitch(w) ?? null,
     page: `${w.at + 1} of ${w.pages.length}`,

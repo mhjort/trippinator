@@ -285,6 +285,10 @@ mcp.registerTool(
       style,
       moves_as: z.enum([...FORMS, "ball"]).optional().describe(`What the drawing is, and so how it moves. Correct it when the guess in character_born or look is wrong, or when it turns into something else. ${Object.entries(FORM_NOTES).map(([k, v]) => `${k}: ${v}`).join(". ")}.`),
       physics,
+      thing: z
+        .strictObject({ id: z.number().int(), moves_as: z.enum([...FORMS, "nothing"]) })
+        .optional()
+        .describe("A thing in the world that should live and move about like this, or stand still again (nothing). For a bird, a fish or a ghost that the human drew, or when the guess in object_drawn is wrong."),
       name: z.string().max(24).optional(),
       move: z.enum(["walk", "stand", "dance", "panic", "jump", "turn"]).optional(),
       emote: z.enum(EMOTES).optional(),
@@ -298,21 +302,23 @@ mcp.registerTool(
           where: z.enum(["ahead", "behind"]).default("ahead"),
           count: z.number().int().min(1).max(8).default(1).describe("How many of it, spread along the way."),
           treasure: z.boolean().default(false).describe("The character picks it up when it gets there, and it counts towards the goal."),
+          moves_as: z.enum(FORMS).optional().describe("If it is alive or drives: then it moves about near the character."),
         })
         .optional(),
     }),
   },
-  async ({ name, move, emote, drop, wish, style, physics, moves_as }) => {
+  async ({ name, move, emote, drop, wish, style, physics, moves_as, thing }) => {
     const inputs: Input[] = style ? [{ type: "style", style }] : [];
     if (moves_as === "ball") physics = true;
     else if (moves_as) inputs.push({ type: "form", form: moves_as });
+    if (thing) inputs.push({ type: "enliven", thing: thing.id, form: thing.moves_as === "nothing" ? null : thing.moves_as });
     if (physics !== undefined) inputs.push({ type: "physics", on: physics });
     if (name !== undefined) inputs.push({ type: "name", name });
     if (move) inputs.push({ type: "move_hero", move });
     if (emote) inputs.push({ type: "emote", emote });
     if (drop) {
       const strokes = drop.strokes.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, p: pointsOf(s) }));
-      inputs.push({ type: "drop", strokes, size: drop.size, where: drop.where, count: drop.count, treasure: drop.treasure });
+      inputs.push({ type: "drop", strokes, size: drop.size, where: drop.where, count: drop.count, treasure: drop.treasure, form: drop.moves_as });
     }
     if (!inputs.length) return { ...text("Nothing to do."), isError: true };
     doOnPage(...inputs, ...fulfil(wish));
