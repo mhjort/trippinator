@@ -2,29 +2,41 @@ import type { Point } from "../engine/geometry.ts";
 import { drawPicture, pictureSize, summary, type View } from "../engine/picture.ts";
 import { drawWorld } from "../engine/render.ts";
 import { Session, STEP } from "../engine/session.ts";
+import type { Sandbox } from "../engine/script.ts";
 import type { Input } from "../engine/world.ts";
 import { Link } from "./link.ts";
 import { rumble } from "./sound.ts";
 
 const media = (query: string) => matchMedia(`(prefers-${query})`);
 
+async function toPng(size: [number, number], draw: (g: CanvasRenderingContext2D) => void) {
+  const canvas = new OffscreenCanvas(...size);
+  draw(canvas.getContext("2d") as unknown as CanvasRenderingContext2D);
+  const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary);
+}
+
 /** Runs the world on this page: clock, canvas, pen and connection. React only shows `view`. */
 export class Trip {
   readonly session: Session;
-  private link = new Link({ do: (input) => this.input(input, "agent"), look: (view) => this.picture(view) });
+  private link = new Link({ do: (input) => this.input(input, "agent"), look: (want) => ("view" in want ? this.picture(want.view) : this.paint(want.tapes, want.size)) });
   private listeners = new Set<() => void>();
   private view!: ReturnType<Trip["look"]>;
   private viewKey = "";
 
-  constructor() {
+  constructor(sandbox: Sandbox) {
     const dark = media("color-scheme: dark");
     this.session = new Session(
       crypto.randomUUID(),
       {
         seed: crypto.getRandomValues(new Uint32Array(1))[0],
         W: innerWidth, H: innerHeight, dark: dark.matches, calm: media("reduced-motion: reduce").matches,
+        agent: Link.hasServer(),
       },
       (entry) => this.link.add(entry),
+      sandbox,
     );
     this.session.world.onRumble = rumble;
     dark.addEventListener("change", () => this.input({ type: "theme", dark: dark.matches }, "canvas"));
@@ -41,12 +53,29 @@ export class Trip {
   };
 
   private async picture(view: View) {
-    const w = this.session.world, canvas = new OffscreenCanvas(...pictureSize(w, view));
-    drawPicture(canvas.getContext("2d") as unknown as CanvasRenderingContext2D, w, view);
-    const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
-    let binary = "";
-    for (const b of bytes) binary += String.fromCharCode(b);
-    return { png: btoa(binary), summary: summary(w) };
+    const w = this.session.world;
+    const png = await toPng(pictureSize(w, view), (g) => drawPicture(g, w, view));
+    return { png, summary: summary(w) };
+  }
+
+  /** Paints what the server rehearsed, side by side. */
+  private async paint(tapes: [string, ...unknown[]][][], [W, H]: [number, number]) {
+    const k = 480 / W;
+    const png = await toPng([480 * tapes.length, Math.round(H * k)], (g) =>
+      tapes.forEach((tape, i) => {
+        g.save();
+        g.translate(480 * i, 0);
+        g.scale(k, k);
+        g.beginPath();
+        g.rect(0, 0, W, H);
+        g.clip();
+        for (const [name, ...args] of tape)
+          if (name === "=") Object.assign(g, { [args[0] as string]: args[1] });
+          else (g as unknown as Record<string, (...a: unknown[]) => void>)[name](...args);
+        g.restore();
+      }),
+    );
+    return { png, summary: null };
   }
 
   // ---- what React needs to know

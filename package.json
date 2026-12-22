@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "vite build && esbuild src/server/main.ts src/server/monitor.ts --bundle --platform=node --target=node20 --format=cjs --outdir=dist --out-extension:.js=.cjs --loader:.html=text --legal-comments=none",
+    "build": "vite build && esbuild src/server/main.ts src/server/monitor.ts --bundle --platform=node --target=node20 --format=cjs --outdir=dist --out-extension:.js=.cjs --loader:.html=text --legal-comments=none --define:import.meta.url=__file --banner:js=\"const __file = require('node:url').pathToFileURL(__filename).href;\"",
     "bench": "node scripts/bench.mjs",
     "smoke": "node scripts/smoke.mjs",
     "test": "npm run -s smoke && node --test test/*.test.ts",
@@ -13,7 +13,9 @@
     "replay": "node scripts/replay.ts"
   },
   "dependencies": {
+    "@jitl/quickjs-singlefile-mjs-release-sync": "^0.32.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "quickjs-emscripten-core": "^0.32.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "ws": "^8.23.4",

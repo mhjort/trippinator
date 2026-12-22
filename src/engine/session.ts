@@ -1,3 +1,4 @@
+import type { Sandbox } from "./script.ts";
 import { type Input, type Options, World, type WorldEvent } from "./world.ts";
 
 /** The world always moves in steps of this size, whatever the screen does. */
@@ -21,10 +22,10 @@ export class Session {
   private n = 0;
   private write: (entry: Entry) => void;
 
-  constructor(run: string, options: Options, write: (entry: Entry) => void) {
+  constructor(run: string, options: Options, write: (entry: Entry) => void, sandbox: Sandbox | null = null) {
     this.run = run;
     this.write = write;
-    this.world = new World(options);
+    this.world = new World(options, sandbox);
     this.world.onEvent = (event) => this.log({ kind: "event", author: "world", event });
     this.log({ kind: "start", author: "canvas", options, version: 1 });
   }
@@ -49,11 +50,11 @@ export class Session {
 }
 
 /** Plays one run back, calling onFrame after every step. Returns the log the replay itself wrote. */
-export function replay(entries: Entry[], onFrame: (world: World, tick: number) => void = () => {}) {
+export function replay(entries: Entry[], onFrame: (world: World, tick: number) => void = () => {}, sandbox: Sandbox | null = null) {
   const [start, ...rest] = entries;
   if (start?.kind !== "start") throw new Error("A run must begin with a start entry");
   const again: Entry[] = [];
-  const session = new Session(start.run, start.options, (e) => again.push(e));
+  const session = new Session(start.run, start.options, (e) => again.push(e), sandbox);
   const until = (tick: number) => {
     while (session.tick < tick) {
       session.step();

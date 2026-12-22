@@ -106,7 +106,7 @@ export function drawMoon(g: Pen, w: World) {
 }
 
 function drawSun(g: Pen, w: World) {
-  if (w.on.has("night") && w.dark) return drawMoon(g, w);
+  if (w.dark && w.nightFell) return drawMoon(g, w);
   const { R, x, y } = w.sun(), turn = w.calm ? 0 : w.T * 0.15;
   const at = (t: number, r: number): Point => [x + Math.cos(t) * r, y + Math.sin(t) * r];
   g.fillStyle = palette(w).ground;
@@ -318,6 +318,7 @@ export function drawWorld(g: Pen, w: World) {
       n -= s.p.length;
     });
   }
+  if (w.mode === "live" && w.hero?.state === "live") for (const p of w.ideas) if (w.on.has(p.id)) p.back?.(g, w);
   for (const o of w.props) {
     g.save();
     g.translate(o.x, o.y);

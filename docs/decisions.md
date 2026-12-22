@@ -108,3 +108,27 @@ Known limits:
 - Sessions longer than two minutes are not tested. On Sonnet 5.6 only the 30-second ones were.
 - Two of five characters on 5.6 were named Brisket. Banning the favourite names only moves the favourite.
 
+## 6. Live proposals
+
+**Check of milestone 3: not finished.** Two short live sessions on Sonnet 5.6 (under three minutes each) had six offers each, and the agent answered in 1.3 to 4 seconds while helpers were writing. The 10-minute sessions that the plan asks for are still to be judged.
+
+**How it works.** The agent sends `trip:proposer` helpers to the background, each with a role. A helper looks at the scene, writes one idea as code, and hands it in with `submit_proposal`. The server rehearses it in a hidden copy of the world, built from the session's log. The helper gets back either the reason it failed, or a picture of the ghost and of the idea two seconds after the yes. Ideas that work wait until the agent calls `offer_proposal`, which rehearses again, because the world may have changed. Every idea that worked is kept in `.trip/<session>/proposals/`, refused ones too.
+
+**The sandbox is QuickJS, not an iframe or a Worker.** The plan suggested a sandboxed iframe and asked whether an endless loop in it could freeze the page. QuickJS is a small JavaScript interpreter compiled to WebAssembly, and it avoids the question:
+
+- The code has no page, network, files, clock or timers to reach. There is nothing to block.
+- An endless loop is cut off after a counted amount of work, in about a millisecond, and the idea is thrown out.
+- It runs inside the world's own step, in the browser and in Node alike. So a session with agents' code still replays exactly, and the server can rehearse without a browser.
+- Price: it is slower than the browser's own JavaScript (about 0.5 ms for a busy frame), and the page and the server are each about a megabyte bigger. The page's policy now allows WebAssembly, but still no `eval` and no outside requests.
+
+**Ideas ask, the world does.** The code never touches the world. Each frame it returns lines to draw and wishes ("half gravity", "jump", "drop this"), which the world checks and owns. The plan had each idea undo its own changes with `off()`. Now there is no `off()` to get wrong: switching an idea off removes everything it brought.
+
+Other choices:
+
+- During a trip only agents' ideas are offered. The prototype's six are still there without an agent, and through `change_world`.
+- An offer without an answer leaves after 30 seconds.
+- Five ideas fit on the stage. After that the oldest leaves, but never while an undo is open.
+- A direct request, such as "I want a snail that follows us", goes to a helper too, and appears without a yes or no.
+- The page saves the code of every offered idea in the log, or a replay would be impossible.
+
+**Lines drawn on a living character stick to it.** It holds still while you draw. A line belongs to it if most of it lies on the character, or if it starts on one of its lines. Anything else falls to the ground as an object, as before.

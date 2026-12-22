@@ -2,6 +2,7 @@ import { box, dist, length, mod, type Point, seeded, type Stroke, through } from
 import { type Act, birth, type Hero, potato } from "./hero.ts";
 import { type Idea, IDEAS } from "./ideas.ts";
 import type { Part, RigFix } from "./rig.ts";
+import { type Mods, type Proposal, type Sandbox, ScriptIdea } from "./script.ts";
 
 /** Everything that can change the world from outside. The log is a list of these. */
 export type Input =
@@ -34,15 +35,20 @@ export type Input =
   | { type: "erase"; strokes: number[] }
   | { type: "resize_hero"; size: number }
   | { type: "goal"; text: string }
-  | { type: "switch"; id: string; on: boolean };
+  | { type: "switch"; id: string; on: boolean }
+  /** An idea from an agent. `asked`: the person asked for it, so it needs no yes. */
+  | { type: "offer"; proposal: Proposal; asked?: boolean };
 
 export const EMOTES = ["heart", "question", "surprise", "music", "sleep", "sweat", "anger"] as const;
 export type Emote = (typeof EMOTES)[number];
 
 /** What the page, not the person, sends, plus what the agent sends. These do not count as being active. */
-const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch"];
+const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch", "offer"];
 /** Seconds of silence after which the agent hears about it. After the last one it is left in peace. */
 const QUIET = [40, 120];
+
+/** So many agents' ideas fit on the stage. When another comes, the oldest leaves. */
+const STAGE = 5;
 
 /** Things that happened as a result. Replaying the inputs produces them again. */
 export interface WorldEvent {
@@ -50,6 +56,7 @@ export interface WorldEvent {
     | "character_born" | "object_drawn" | "character_poked" | "turned_back" | "thunder"
     | "proposal_offered" | "proposal_accepted" | "proposal_refused" | "proposal_undone"
     | "origin_replayed" | "started_over" | "human_spoke" | "human_went_quiet"
+    | "proposal_ignored" | "proposal_broke" | "proposal_retired" | "human_changed_character"
     | "treasure_found" | "goal_reached";
   [detail: string]: unknown;
 }
@@ -61,6 +68,8 @@ export interface Options {
   dark?: boolean;
   /** The person prefers reduced motion. */
   calm?: boolean;
+  /** Ideas come from agents, not from the built-in list. */
+  agent?: boolean;
 }
 
 export interface Prop {
@@ -73,6 +82,8 @@ export interface Prop {
   sq: number;
   /** The hero picks it up instead of jumping over it. */
   treasure?: boolean;
+  /** The proposal that made it. */
+  owner?: string;
 }
 
 export interface Tip {
@@ -107,6 +118,9 @@ export class World {
   /** Seconds since the start. The only clock there is. */
   T = 0;
   calm: boolean;
+  private agent: boolean;
+  /** Runs proposals from agents. Set by whoever creates the world. */
+  readonly sandbox: Sandbox | null;
   private baseDark: boolean;
   private random: () => number;
 
@@ -119,6 +133,12 @@ export class World {
   strokes: Stroke[] = [];
   /** The stroke being drawn now. */
   current: Stroke | null = null;
+  /** The current stroke began on the character, or just after another that did. It holds still meanwhile. */
+  private onHero = false;
+  private posing = 0;
+  private stuck = 0;
+  /** Where the person tapped, for one step. */
+  tapped: Point | null = null;
   /** Finished strokes that wait to become an object. */
   pending: Stroke[] = [];
   private flushAt: number | null = null;
@@ -143,7 +163,7 @@ export class World {
   /** 0..1, how far the scenery has grown. */
   grow = 0;
 
-  readonly ideas = IDEAS;
+  ideas: Idea[] = [...IDEAS];
   /** Ids of ideas that are switched on. */
   on = new Set<string>();
   offer: Idea | null = null;
@@ -151,6 +171,8 @@ export class World {
   private refused: string[] = [];
   private nextOffer = 5;
   private tipEnd = 0;
+  /** An agent's proposal that gets no answer goes away by itself. */
+  private ignoreAt = 0;
   mate: Hero | null = null;
   trail: Point[] = [];
   egg: { prop: Prop; t: number } | null = null;
@@ -172,7 +194,9 @@ export class World {
   onEvent: (event: WorldEvent) => void = () => {};
   onRumble: (seed: number) => void = () => {};
 
-  constructor(o: Options) {
+  constructor(o: Options, sandbox: Sandbox | null = null) {
+    this.sandbox = sandbox;
+    this.agent = !!o.agent;
     this.random = seeded(o.seed);
     this.calm = !!o.calm;
     this.baseDark = !!o.dark;
@@ -182,11 +206,19 @@ export class World {
 
   // ---- facts about the scene
 
+  /** The strongest wish of the agents' proposals that are on. */
+  private wish<K extends keyof Mods>(key: K): Mods[K] | undefined {
+    if (!this.on.size) return undefined;
+    for (const p of this.ideas) if (p instanceof ScriptIdea && this.on.has(p.id) && p.mods[key] !== undefined) return p.mods[key];
+  }
   get dark() {
-    return this.baseDark !== this.on.has("night");
+    return this.wish("dark") ?? this.baseDark !== this.on.has("night");
+  }
+  get nightFell() {
+    return this.on.has("night") || !!this.wish("dark");
   }
   get gravity() {
-    return this.on.has("float") ? 420 : 1500;
+    return (this.on.has("float") ? 420 : 1500) * (this.wish("gravity") ?? 1);
   }
   headY() {
     return this.G - this.hero!.h * this.hero!.k;
@@ -250,6 +282,7 @@ export class World {
         this.size = i.size;
         return this.reshape();
       case "goal": this.goal = i.text ? { text: i.text, found: 0, total: this.props.filter((o) => o.treasure).length } : null; return;
+      case "offer": return this.receive(i.proposal, !!i.asked);
       case "switch": return this.agentSwitch(i.id, i.on);
     }
   }
@@ -372,6 +405,7 @@ export class World {
     this.flushAt = null;
     if (this.idle) this.idle.gone = true;
     this.current = { c, p: [at] };
+    this.onHero = this.touches(at);
   }
 
   private penMove(points: Point[]) {
@@ -388,8 +422,10 @@ export class World {
       if (this.strokes.length === 1) this.say("Go on", "Add legs, a face, whatever it needs.");
       return;
     }
+    if (this.onHero && !this.pending.length && (length(s) >= 8 || this.T < this.posing) && this.belongs(s)) return this.stick(s);
     if (length(s) < 8 && !this.pending.length) {
       const [x, y] = s.p[0];
+      this.tapped = s.p[0];
       if (
         h?.state === "live" && !h.air && Math.abs(x - h.x) < (h.w * h.k) / 2 + 16 &&
         y > h.y - h.h * h.k - 20 && y < h.y + 16
@@ -402,6 +438,42 @@ export class World {
     }
     this.pending.push(s);
     this.flushAt = this.T + 0.85;
+  }
+
+  // ---- drawing on the living character
+
+  /** From the page to the coordinates the character was drawn in. */
+  private toBody([x, y]: Point): Point {
+    const h = this.hero!, dx = x - h.x - h.dx, dy = y - h.y + h.bob, c = Math.cos(-h.tilt), s = Math.sin(-h.tilt);
+    return [(dx * c - dy * s) / (h.k * h.face * (1 + h.sq)) + h.B.cx, (dx * s + dy * c) / (h.k * (1 - h.sq)) + h.B.b];
+  }
+  private inBody(q: Point, margin: number) {
+    const { B, k } = this.hero!, [x, y] = this.toBody(q), m = margin / k;
+    return x > B.x - m && x < B.r + m && y > B.y - m && y < B.b + m;
+  }
+  private touches(q: Point) {
+    return this.mode === "live" && this.hero?.state === "live" && !this.origin && this.inBody(q, 12);
+  }
+  /** Eyes and buttons lie inside the character; tails and hats begin on one of its lines. */
+  private belongs(s: Stroke) {
+    if (s.p.filter((q) => this.inBody(q, 12)).length >= s.p.length * 0.8) return true;
+    const from = this.toBody(s.p[0]), reach = 16 / this.hero!.k;
+    return this.figure().some((f) => f.s.p.some((q) => dist(q, from) < reach));
+  }
+  private stick(s: Stroke) {
+    this.added.push({ c: s.c, p: s.p.map((q) => this.toBody(q)) });
+    this.posing = this.T + 1.2;
+    this.stuck++;
+    this.reshape();
+  }
+  private stepPose() {
+    if (!this.stuck || this.current || this.T < this.posing) return;
+    this.say("Better", "It suits them.");
+    this.onEvent({ type: "human_changed_character", strokes: this.stuck });
+    this.stuck = 0;
+  }
+  private get still() {
+    return (!!this.current && this.onHero) || this.T < this.posing;
   }
 
   /** Strokes drawn close together in time become one object. */
@@ -434,6 +506,8 @@ export class World {
     this.closeTip();
     for (const id of [...this.on]) this.switchOff(id);
     this.mate = null;
+    this.ideas = [...IDEAS];
+    this.stuck = this.posing = 0;
     this.accepted = [];
     this.refused = [];
     this.nextOffer = 5;
@@ -461,7 +535,8 @@ export class World {
 
   private switchOn(id: string) {
     this.on.add(id);
-    this.ideas.find((p) => p.id === id)!.on?.(this);
+    const p = this.ideas.find((p) => p.id === id)!;
+    this.guarded(p, () => p.on?.(this));
   }
   private switchOff(id: string) {
     if (this.on.delete(id)) this.ideas.find((p) => p.id === id)!.off?.(this);
@@ -473,12 +548,53 @@ export class World {
     this.tip = null;
   }
 
+  /** Agents' own names for things they may ask of the character. */
+  push(what: Act | "jump" | "turn", power = 1) {
+    const h = this.hero;
+    if (what === "jump") {
+      if (h?.state === "live" && !h.air) this.leap(h, 620 * power, 60);
+    } else this.moveHero(what);
+  }
+  feel(kind: Emote) {
+    if (this.emote?.kind !== kind) this.emote = { kind, since: this.T, until: this.T + 3 };
+  }
+  private quietUntil = 0;
+  remark(line: string) {
+    if (this.T < this.quietUntil) return;
+    this.quietUntil = this.T + 6;
+    this.say(line);
+  }
+
+  private receive(proposal: Proposal, asked: boolean) {
+    if (this.mode === "draw" || this.ideas.some((p) => p.id === proposal.id)) return;
+    this.ideas.push(new ScriptIdea(proposal));
+    if (asked) this.agentSwitch(proposal.id, true);
+  }
+
+  /** Runs an agent's code. If it misbehaves, it is out, and nothing of it stays. */
+  private guarded(p: Idea, run: () => void) {
+    try {
+      run();
+    } catch (error) {
+      if (!(p instanceof ScriptIdea)) throw error;
+      if (this.offer === p || this.tip?.settled) this.closeTip();
+      this.on.delete(p.id);
+      p.off(this);
+      this.accepted = this.accepted.filter((i) => i !== p.id);
+      this.refused.push(p.id);
+      this.nextOffer = Math.min(this.nextOffer, 3);
+      this.onEvent({ type: "proposal_broke", id: p.id, pitch: p.text, error: String((error as Error).message ?? error) });
+    }
+  }
+
   private propose() {
-    const p = this.ideas.find((p) => !this.accepted.includes(p.id) && !this.refused.includes(p.id));
+    const free = (p: Idea) => !this.accepted.includes(p.id) && !this.refused.includes(p.id);
+    const p = this.ideas.find((p) => free(p) && (!this.agent || p instanceof ScriptIdea));
     if (!p) {
-      this.nextOffer = 1e9;
+      this.nextOffer = this.agent ? 0 : 1e9;
       return;
     }
+    if (this.agent) this.ignoreAt = this.T + 30;
     this.offer = p;
     const [x, y] = p.anchor(this), pitch = p.pitch(this);
     this.tip = {
@@ -494,10 +610,11 @@ export class World {
       this.offer = null;
       this.accepted.push(p.id);
       this.switchOn(p.id);
+      if (!this.on.has(p.id)) return; // it broke at once
       this.nextOffer = 9;
       this.tip = { text: "Done", yes: "Undo", no: "", settled: true, at: this.tip!.at };
       this.tipEnd = this.T + 5;
-      this.onEvent({ type: "proposal_accepted", id: p.id });
+      this.onEvent({ type: "proposal_accepted", id: p.id, pitch: p.pitch(this) });
     } else if (this.tip?.settled) {
       const id = this.accepted.pop()!;
       this.switchOff(id);
@@ -515,7 +632,7 @@ export class World {
     p.off?.(this); // a ghost may have left something behind
     this.closeTip();
     this.nextOffer = 6;
-    this.onEvent({ type: "proposal_refused", id: p.id });
+    this.onEvent({ type: "proposal_refused", id: p.id, pitch: p.pitch(this) });
   }
 
   // ---- time
@@ -532,7 +649,8 @@ export class World {
     this.stepIdle(dt);
     this.stepOrigin(dt);
     this.stepProps(dt);
-    if (this.hero && this.mode === "live") this.stepHero(this.hero, dt);
+    if (this.hero && this.mode === "live" && !this.still) this.stepHero(this.hero, dt);
+    this.stepPose();
     this.stepTreasure();
     this.stepIdeas(dt);
     if (this.mood && this.T > this.mood.until) {
@@ -582,6 +700,7 @@ export class World {
   private follow(dt: number) {
     if (!this.flowing) return;
     const h = this.hero!, W = this.W;
+    if (this.still) return;
     if (this.calm) {
       // No scrolling: jump to the next view at the edge.
       const half = (h.w * h.k) / 2;
@@ -656,8 +775,23 @@ export class World {
   private stepIdeas(dt: number) {
     if (this.mode !== "live" || this.hero?.state !== "live") return;
     if (this.tipEnd && this.T > this.tipEnd) this.closeTip();
+    if (this.agent && this.offer && this.T > this.ignoreAt) {
+      const { id } = this.offer;
+      this.refused.push(id);
+      this.offer.off?.(this);
+      this.closeTip();
+      this.nextOffer = 8;
+      this.onEvent({ type: "proposal_ignored", id });
+    }
     if (!this.offer && !this.tipEnd && !this.origin && this.flowing && (this.nextOffer -= dt) < 0) this.propose();
-    for (const p of this.ideas) if (p === this.offer || this.on.has(p.id)) p.step?.(this, dt);
+    for (const p of this.ideas) if (p.step && (p === this.offer || this.on.has(p.id))) this.guarded(p, () => p.step!(this, dt));
+    this.tapped = null;
+    if (this.tip) return; // an undo must still find everything as it was
+    const playing = this.accepted.filter((id) => this.on.has(id) && this.ideas.some((p) => p.id === id && p instanceof ScriptIdea));
+    if (playing.length > STAGE) {
+      this.agentSwitch(playing[0], false);
+      this.onEvent({ type: "proposal_retired", id: playing[0] });
+    }
   }
 
   // ---- the character
@@ -679,7 +813,7 @@ export class World {
       if (h.age > 0.7) Object.assign(h, { state: "fall", twitch: 0, dx: 0, vy: -260 });
       return;
     }
-    h.k += (h.goal - h.k) * Math.min(1, dt * 6);
+    h.k += (h.goal * (h === this.hero ? (this.wish("size") ?? 1) : 1) - h.k) * Math.min(1, dt * 6);
     h.sq *= Math.exp(-dt * 9);
     const half = (h.w * h.k) / 2;
     if (h.state === "fall") {
@@ -690,7 +824,7 @@ export class World {
     }
     const panic = h.act === "panic", dance = h.act === "dance";
     h.t += dt * (panic ? 22 : dance ? 9 : 8.5);
-    const speed = dance ? 0 : (panic ? 330 : 95) * (0.6 + 0.4 * Math.min(1, (h.h * h.k) / 160));
+    const speed = (this.wish("speed") ?? 1) * (dance ? 0 : 1) * (panic ? 330 : 95) * (0.6 + 0.4 * Math.min(1, (h.h * h.k) / 160));
     if (h.air) {
       h.vy += gravity * dt;
       h.y += h.vy * dt;

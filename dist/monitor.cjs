@@ -1,3 +1,4 @@
+const __file = require('node:url').pathToFileURL(__filename).href;
 "use strict";
 
 // src/server/monitor.ts

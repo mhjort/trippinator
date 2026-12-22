@@ -11,6 +11,11 @@ import page from "../../build/index.html";
 import { type View, VIEWS } from "../engine/picture.ts";
 import { COLOUR_NAMES } from "../engine/render.ts";
 import { EMOTES, type Input, type WorldEvent } from "../engine/world.ts";
+import type { Proposal, Sandbox } from "../engine/script.ts";
+import type { Entry as LogEntry } from "../engine/session.ts";
+import { createSandbox } from "../sandbox/index.ts";
+import { Proposals } from "./proposals.ts";
+import { rehearse, type Tape } from "./rehearse.ts";
 import { KINDS, Story } from "./story.ts";
 import { AgentLink, describe, type Move } from "./transport.ts";
 
@@ -52,10 +57,15 @@ function record(...entries: object[]) {
   return at;
 }
 
+const story = new Story(join(sessionDir, "world.json"));
+const proposals = new Proposals(join(sessionDir, "proposals"));
+let sandbox: Promise<Sandbox> | null = null;
+
 /** World events that are worth the agent's attention. Strokes and thunder are not. */
-const MOVES: WorldEvent["type"][] = ["character_born", "object_drawn", "proposal_accepted", "proposal_refused", "proposal_undone", "human_spoke", "human_went_quiet", "started_over", "treasure_found", "goal_reached"];
+const MOVES: WorldEvent["type"][] = ["character_born", "object_drawn", "proposal_accepted", "proposal_refused", "proposal_undone", "human_spoke", "human_went_quiet", "started_over", "treasure_found", "goal_reached", "proposal_ignored", "proposal_broke", "human_changed_character"];
 
 async function passOn({ type, id: proposal, ...detail }: WorldEvent) {
+  proposals.heard({ type, id: proposal, ...detail });
   if (!MOVES.includes(type)) return;
   const move: Move = { id: nextMove++, kind: type, detail: proposal ? { proposal, ...detail } : detail };
   sentAt.set(move.id, record({ kind: "move", author: "human", move, transport: link.transport }));
@@ -69,6 +79,8 @@ const Picture = z.object({ type: z.literal("picture"), id: z.number(), png: z.st
 const FromPage = z.discriminatedUnion("type", [z.object({ type: z.literal("log"), entries: z.array(Entry) }), Picture]);
 
 const live = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+/** The log of the page in front, for rehearsals. */
+let frontLog: LogEntry[] = [];
 /** Last entry stored per run. A page resends what was not confirmed when it reconnects. */
 const stored = new Map<string, number>();
 
@@ -83,7 +95,7 @@ function openPage() {
 }
 const doOnPage = (...inputs: Input[]) => openPage().send(JSON.stringify({ type: "do", inputs }));
 
-function takePicture(view: View) {
+function takePicture(want: { view: View } | { tapes: Tape[]; size: [number, number] }) {
   const id = nextPicture++, from = openPage();
   return new Promise<z.infer<typeof Picture>>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -95,7 +107,7 @@ function takePicture(view: View) {
       wanted.delete(id);
       resolve(picture);
     });
-    from.send(JSON.stringify({ type: "look", id, view }));
+    from.send(JSON.stringify({ type: "look", id, ...want }));
   });
 }
 
@@ -113,6 +125,10 @@ live.on("connection", (socket: WebSocket) => {
     if (message.entries.some((e) => e.kind === "input" && e.author === "human")) front = socket;
     const fresh = message.entries.filter((e) => e.n > (stored.get(e.run) ?? -1) && stored.set(e.run, e.n));
     if (fresh.length) record(...fresh);
+    for (const e of fresh as unknown as LogEntry[]) {
+      if (e.kind === "start") frontLog = [];
+      if (e.kind !== "tick" && (e.kind === "start" || e.run === frontLog[0]?.run)) frontLog.push(e);
+    }
     const last = message.entries.at(-1);
     if (last) socket.send(JSON.stringify({ type: "ack", n: last.n }));
     for (const e of fresh) if (e.kind === "event") await passOn(e.event as WorldEvent);
@@ -138,7 +154,7 @@ const web = createServer((req, res) => {
     "cache-control": "no-store",
     "referrer-policy": "no-referrer",
     "content-security-policy":
-      `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; ` +
+      `default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; font-src data:; img-src data:; ` +
       `connect-src ${origin.replace("http", "ws")}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
   });
   res.end(page);
@@ -184,7 +200,6 @@ mcp.registerTool(
   },
 );
 
-const story = new Story(join(sessionDir, "world.json"));
 const Colour = z.enum(COLOUR_NAMES).describe("ink is dark by day and light at night. black stays black: use it on white, gold and other fills, such as pupils.");
 const filled = z.boolean().default(false).describe("Fill the closed shape with its colour. Draw an ink outline after it if it needs one.");
 
@@ -198,7 +213,7 @@ mcp.registerTool(
     inputSchema: z.strictObject({ view: z.enum(VIEWS) }),
   },
   async ({ view }) => {
-    const { png, summary } = await takePicture(view);
+    const { png, summary } = await takePicture({ view });
     const dir = join(sessionDir, "snapshots");
     mkdirSync(dir, { recursive: true });
     const path = join(dir, `${String(nextPicture - 1).padStart(3, "0")}-${view}.png`);
@@ -207,7 +222,7 @@ mcp.registerTool(
     return {
       content: [
         { type: "image" as const, data: png, mimeType: "image/png" },
-        { type: "text" as const, text: `${JSON.stringify(summary)}\n${story}\nsaved as ${path}` },
+        { type: "text" as const, text: `${JSON.stringify(summary)}\n${story}\n${proposals}\nsaved as ${path}` },
       ],
     };
   },
@@ -218,7 +233,7 @@ mcp.registerTool(
   {
     _meta,
     description: "Show your line on the canvas. Under 15 words. Give move_id when it answers a move.",
-    inputSchema: z.strictObject({ line: z.string().min(1).max(160), move_id: z.number().int().optional() }),
+    inputSchema: z.strictObject({ line: z.string().max(160).regex(/\p{L}/u, "A line needs words. If you have nothing to say, do not call this."), move_id: z.number().int().optional() }),
   },
   async ({ move_id, line }) => {
     const start = move_id === undefined ? undefined : sentAt.get(move_id);
@@ -319,7 +334,7 @@ mcp.registerTool(
     inputSchema: z.strictObject({
       goal: z.string().max(40).optional().describe('A few words, such as "Find the gold". Empty removes it. Then drop treasure, or there is nothing to find.'),
       switch_on: z.array(Switch).default([]),
-      switch_off: z.array(Switch).default([]),
+      switch_off: z.array(z.string()).default([]).describe("Any of the same, or the id of a proposal that is on, such as p2."),
     }),
   },
   async ({ goal, switch_on, switch_off }) => {
@@ -364,6 +379,68 @@ mcp.registerTool(
     story.update(add, remove);
     record({ kind: "story", author: "agent", add, remove, revision: story.revision });
     return text(String(story));
+  },
+);
+
+const tryOut = async (p: Proposal) => rehearse(frontLog, p, await (sandbox ??= createSandbox()));
+
+mcp.registerTool(
+  "submit_proposal",
+  {
+    _meta,
+    description: "For proposer agents: hand in a finished idea with its code. It is rehearsed in a hidden copy of the world. Returns what went wrong, or a picture of it.",
+    inputSchema: z.strictObject({
+      pitch: z.string().min(5).max(60).describe("One line the human reads before saying yes. Under 60 characters."),
+      anchor: z.enum(["hero", "sky", "ahead", "behind"]).describe("Where the pitch appears, close to where the ghost is."),
+      uses: z.array(z.string()).default([]).describe("Characters, objects and facts of the story it builds on."),
+      code: z.string().max(12_000),
+      replaces: z.string().optional().describe("The id of your own earlier version."),
+    }),
+  },
+  async ({ pitch, anchor, uses, code, replaces }) => {
+    const old = replaces ? proposals.get(replaces) : undefined;
+    if (old && old.status !== "waiting") return { ...text(`${old.id} is already ${old.status}; leave it.`), isError: true };
+    if (!old && proposals.waiting().length >= 4) return { ...text("Enough ideas are waiting. Stop here."), isError: true };
+    const proposal = { id: proposals.nextId(), pitch, anchor, code };
+    const { problem, pictures, size } = await tryOut(proposal);
+    record({ kind: "rehearsal", author: "agent", id: proposal.id, pitch, problem: problem ?? null });
+    if (problem) return { ...text(`Rejected: ${problem}`), isError: true };
+    const { png } = await takePicture({ tapes: pictures, size });
+    if (old) proposals.mark(old, "dropped");
+    proposals.keep({ ...proposal, uses, basedOn: story.revision, status: "waiting" }, Buffer.from(png, "base64"));
+    return {
+      content: [
+        { type: "image" as const, data: png, mimeType: "image/png" },
+        { type: "text" as const, text: `${proposal.id} works and is waiting. Left: the ghost before the yes. Right: two seconds after it.` },
+      ],
+    };
+  },
+);
+
+mcp.registerTool(
+  "offer_proposal",
+  {
+    _meta,
+    description: "Show one waiting proposal to the human as a ghost with a yes and a no. The canvas picks a quiet moment. With asked, it is switched on at once.",
+    inputSchema: z.strictObject({
+      id: z.string(),
+      pitch: z.string().min(5).max(60).optional().describe("Better words for it, if you have them."),
+      asked: z.boolean().default(false).describe("Only when the human asked for exactly this."),
+    }),
+  },
+  async ({ id, pitch, asked }) => {
+    const p = proposals.get(id);
+    if (p?.status !== "waiting") return { ...text(`${id} is not waiting.\n${proposals}`), isError: true };
+    // The world may have changed since it was written.
+    const { problem } = await tryOut(p);
+    if (problem) {
+      proposals.mark(p, "dropped");
+      return { ...text(`${id} no longer works (${problem}). Dropped.`), isError: true };
+    }
+    if (pitch) p.pitch = pitch;
+    doOnPage({ type: "offer", proposal: { id, pitch: p.pitch, anchor: p.anchor, code: p.code }, asked });
+    proposals.mark(p, asked ? "accepted" : "offered");
+    return text(`${asked ? "switched on" : "offered"}; ${proposals.waiting().length} more waiting`);
   },
 );
 

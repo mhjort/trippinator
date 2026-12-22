@@ -1,5 +1,6 @@
 // Plays one session in Chrome against a running trip and prints what the agent did.
-// Usage: node evals/play.ts <folder of a running trip> <character> [long|ask]
+// Usage: node evals/play.ts <folder of a running trip> <character> [long|ask|ideas]
+// ideas answers every proposal, yes and no in turn, and keeps talking. TRIP_MINUTES sets how long (default 2.5).
 // ask makes five plain requests and takes a picture after each.
 // long adds a refusal, overlapping moves, an accepted idea and a silence. It takes about three minutes.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,6 +19,9 @@ mkdirSync(out, { recursive: true });
 
 const browser = await chromium.launch({ channel: "chrome" });
 const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+const errors: string[] = [];
+page.on("pageerror", (e) => errors.push(e.message));
+page.on("crash", () => errors.push("the page crashed"));
 await page.goto(address);
 await page.waitForTimeout(500);
 
@@ -61,6 +65,43 @@ if (mode === "ask")
     await page.keyboard.press("Enter");
     await done;
   }
+if (mode === "ideas") {
+  const chat = ["she is late for something", "who lives under the ground here?", "I want a snail that follows us", "it smells of cinnamon", "somebody is lying", "we need music", "the sun knows her name", "what is behind the hill?",
+    "make it bigger", "I miss the beginning", "give it a crown", "something is wrong with the sky", "is this a dream?", "tell me a secret", "where are we going?", "a train should come"];
+  // How smooth it is: milliseconds between frames, for every minute.
+  await page.evaluate(() => {
+    const frames: number[] = ((window as any).frames = []);
+    let last = performance.now();
+    const next = (t: number) => { frames.push(t - last); last = t; requestAnimationFrame(next); };
+    requestAnimationFrame(next);
+  });
+  // An eye, drawn on the walking character.
+  const [ex, ey] = await page.evaluate(() => { const h = (window as any).trip.session.world.hero; return [h.x, h.y - (h.h * h.k) / 2]; });
+  await draw([["Red", [[ex, ey], [ex + 14, ey + 4], [ex + 12, ey + 16], [ex, ey + 14], [ex, ey]]]]);
+  const tag = page.getByRole("button", { name: "Do it", exact: true });
+  const end = Date.now() + Number(process.env.TRIP_MINUTES ?? 2.5) * 60_000;
+  const pause = Math.max(20_000, (Number(process.env.TRIP_MINUTES ?? 2.5) * 60_000) / chat.length);
+  let offers = 0, said = 0, next = Date.now() + 5000;
+  while (Date.now() < end) {
+    if (await tag.isVisible()) {
+      offers++;
+      await page.waitForTimeout(2500);
+      await page.screenshot({ path: join(out, `idea-${offers}-ghost.png`) });
+      // Yes to the first, no to the second, and so on.
+      await page.getByRole("button", { name: offers % 2 ? "Do it" : "No", exact: true }).click();
+      await page.waitForTimeout(3000);
+      await page.screenshot({ path: join(out, `idea-${offers}-${offers % 2 ? "yes" : "no"}.png`) });
+    } else if (Date.now() > next && said < chat.length) {
+      await page.getByRole("textbox").fill(chat[said++]);
+      await page.keyboard.press("Enter");
+      next = Date.now() + pause;
+    }
+    await page.waitForTimeout(300);
+  }
+  await page.screenshot({ path: join(out, "end.png") });
+  const frames: number[] = await page.evaluate(() => (window as any).frames), sorted = frames.toSorted((a, b) => a - b);
+  console.log(`offers ${offers}, page errors ${JSON.stringify(errors)}, frames ${frames.length}, median ${sorted[frames.length >> 1].toFixed(1)} ms, 99% under ${sorted[Math.floor(frames.length * 0.99)].toFixed(1)} ms, longest ${sorted.at(-1)!.toFixed(0)} ms`);
+}
 if (mode === "long") {
   const tag = (name: string) => page.getByRole("button", { name, exact: true });
   await tag("No").click();
@@ -94,10 +135,13 @@ const lines = [`# ${who}: ${part.seen}`];
 for (const e of log()) {
   const t = `${((e.at - start) / 1000).toFixed(1).padStart(6)} s`;
   if (e.kind === "move") lines.push(`${t}  HUMAN ${e.move.kind} ${JSON.stringify(e.move.detail)}`);
+  if (e.kind === "rehearsal") lines.push(`${t}      backstage: ${e.id} "${e.pitch}" ${e.problem ? `REJECTED ${e.problem}` : "works"}`);
+  if (e.kind === "event" && /^proposal_(offered|accepted|refused|ignored|broke|undone)$/.test(e.event.type)) lines.push(`${t}      ${e.event.type} ${e.event.id} ${e.event.pitch ?? ""} ${e.event.error ?? ""}`);
   if (e.kind === "look") lines.push(`${t}    look ${e.view}`);
   if (e.kind === "say") lines.push(`${t}  AGENT "${e.line}"${e.delayMs ? ` (${(e.delayMs / 1000).toFixed(1)} s)` : ""}`);
   if (e.kind === "story") lines.push(`${t}    remembers ${e.add.map((f: { kind: string; text: string }) => `${f.kind}: ${f.text}`).join(" | ")}`);
   if (e.kind === "input" && e.author === "agent" && e.input.type !== "say") lines.push(`${t}    does ${JSON.stringify(e.input).slice(0, 170)}`);
+
 }
 // Rules a script can check. Whether it is funny takes a person.
 const said = log().filter((e) => e.kind === "say").map((e) => e.line as string);

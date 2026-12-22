@@ -7,7 +7,7 @@ import type { World } from "./world.ts";
 /**
  * A finished change waiting for a yes. ghost() previews it and only draws. on() makes it real, off() removes it.
  * step() runs while the idea is on, and also while it is offered, so a ghost can move.
- * Milestone 3 replaces this hand-written list with proposals from subagents.
+ * These six are the prototype's. During a trip, agents write new ones: see script.ts.
  */
 export interface Idea {
   id: string;
@@ -17,6 +17,8 @@ export interface Idea {
   on?(w: World): void;
   step?(w: World, dt: number): void;
   draw?(g: Pen, w: World): void;
+  /** Drawn behind the characters and objects. */
+  back?(g: Pen, w: World): void;
   off?(w: World): void;
 }
 

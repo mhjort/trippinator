@@ -10,6 +10,7 @@ import { chromium, type Page } from "playwright-core";
 import type { Point } from "../src/engine/geometry.ts";
 import { fingerprint, readRuns } from "../scripts/replay.ts";
 import { drawings } from "./drawings.ts";
+import { bad, moth } from "./ideas.ts";
 
 const root = join(import.meta.dirname, "..");
 const shots = process.env.TRIP_SHOTS;
@@ -70,10 +71,16 @@ test("draw, come alive, hear the agent, lose the connection, and replay it all",
     await pen(page, [[700, 540], [710, 500], [740, 480], [770, 500], [780, 540]]);
     assert.match(await call("wait_for_move"), /kind=object_drawn strokes=1/);
 
+    const submit = (code: string) => client.callTool({ name: "submit_proposal", arguments: { pitch: "A moth has moved in", anchor: "hero", code } });
+    assert.match(((await submit(bad["loops forever"][0])).content as { text: string }[])[0].text, /Rejected: .*too long/);
+    const { content: handed } = (await submit(moth)) as { content: { data?: string; text?: string }[] };
+    assert.match(handed[1].text!, /^p1 works/);
+    if (shots) writeFileSync(join(shots, "preview.png"), Buffer.from(handed[0].data!, "base64"));
+    assert.match(await call("offer_proposal", { id: "p1" }), /^offered; 0 more/);
     await page.getByRole("button", { name: "Do it" }).waitFor({ timeout: 20_000 });
     await shot("4-ghost");
     await page.getByRole("button", { name: "Do it" }).click();
-    assert.match(await call("wait_for_move"), /kind=proposal_accepted proposal="mate"/);
+    assert.match(await call("wait_for_move"), /kind=proposal_accepted proposal="p1" pitch="A moth has moved in"/);
 
     await page.getByRole("textbox", { name: "Say something" }).fill('He "hates"\\n doors');
     await page.keyboard.press("Enter");
@@ -103,6 +110,7 @@ test("draw, come alive, hear the agent, lose the connection, and replay it all",
     await page.close({ runBeforeUnload: false });
     assert.deepEqual(problems, []);
 
+    assert.match(readFileSync(join(dir, ".trip", readdirSync(join(dir, ".trip")).find((n) => n.startsWith("2"))!, "proposals/p1/proposal.json"), "utf8"), /"status": "accepted"/);
     const [session] = readdirSync(join(dir, ".trip"), { withFileTypes: true }).filter((e) => e.isDirectory());
     const file = join(dir, ".trip", session.name, "events.jsonl");
     const [run] = readRuns(file);

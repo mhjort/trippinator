@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { drawWorld } from "../src/engine/render.ts";
 import { type Entry, replay } from "../src/engine/session.ts";
+import { createSandbox } from "../src/sandbox/index.ts";
 import { recorder } from "../test/recorder.ts";
 
 /** The runs in a log file. Every page load is a run. Lines from the server itself have no run. */
@@ -16,12 +17,14 @@ export function readRuns(file: string) {
   return [...runs.values()];
 }
 
+const sandbox = await createSandbox();
+
 export function fingerprint(entries: Entry[]) {
   const { pen, take } = recorder(), hash = createHash("sha256");
   const { session } = replay(entries, (w) => {
     drawWorld(pen, w);
     hash.update(take().join("\n"));
-  });
+  }, sandbox);
   return { hash: hash.digest("hex"), session };
 }
 
