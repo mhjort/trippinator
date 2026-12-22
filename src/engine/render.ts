@@ -1,8 +1,8 @@
 // Draws a world. Never changes it: the same world always gives the same picture.
-import { jitter, mod, type Point, sharp } from "./geometry.ts";
+import { jitter, mod, oval, type Point, sharp, type Stroke } from "./geometry.ts";
 import type { Hero } from "./hero.ts";
 import type { Limb } from "./rig.ts";
-import { LOOP, PEN, type World, ZONE } from "./world.ts";
+import { type Emote, LOOP, PEN, type World, ZONE } from "./world.ts";
 
 /** The part of a canvas context the engine uses. */
 export type Pen = CanvasRenderingContext2D;
@@ -11,8 +11,9 @@ const LIGHT = { paper: "rgb(255, 208, 46)", ink: "rgb(27, 25, 22)", ground: "rgb
 const DARK = { paper: "rgb(28, 43, 102)", ink: "rgb(255, 242, 207)", ground: "rgb(201, 69, 43)" };
 export const palette = (w: World) => (w.dark ? DARK : LIGHT);
 
-/** Pen colours. Number 0 is ink, which follows the light. */
-export const COLOURS = ["ink", "#d6213a", "#1769e0", "#ffffff"];
+/** Pen colours. Number 0 is ink, which follows the light. The person has the first four, the agent has all. */
+export const COLOURS = ["ink", "#d6213a", "#1769e0", "#ffffff", "#f5a800", "#2f9e4f", "#8a5a2b", "#f48fb1", "#1b1916"];
+export const COLOUR_NAMES = ["ink", "red", "blue", "white", "gold", "green", "brown", "pink", "black"] as const;
 
 /** A hand-drawn line that shivers a little, seven times a second. */
 export function line(g: Pen, w: World, P: Point[], c: number, width: number, seed = 0) {
@@ -36,6 +37,15 @@ export function line(g: Pen, w: World, P: Point[], c: number, width: number, see
   g.stroke();
 }
 export const thinLine = (g: Pen, w: World, P: Point[], c: number, seed: number) => line(g, w, P, c, PEN * 0.75, seed);
+
+/** A stroke, filled first if it should be. */
+export function drawStroke(g: Pen, w: World, s: Stroke, P: Point[], width: number, seed: number) {
+  if (s.f) {
+    g.fillStyle = s.c ? COLOURS[s.c] : palette(w).ink;
+    fillShape(g, P);
+  }
+  line(g, w, P, s.c, width, seed);
+}
 
 function fillShape(g: Pen, P: Point[]) {
   g.beginPath();
@@ -77,7 +87,7 @@ export function drawHero(g: Pen, w: World, h: Hero) {
       const c = Math.cos(r), d = Math.sin(r), x = q[0] - e.x, y = q[1] - e.y;
       return [e.x + x * c - y * d, e.y + x * d + y * c];
     });
-    line(g, w, points, s.c, PEN / Math.sqrt(h.k), n);
+    drawStroke(g, w, s, points, PEN / Math.sqrt(h.k), n);
   });
   g.restore();
 }
@@ -252,6 +262,44 @@ function drawIdeas(g: Pen, w: World) {
   for (const p of w.ideas) if (w.on.has(p.id)) p.draw?.(g, w);
 }
 
+const EMOTE_SHAPES: Record<Emote, [colour: number, points: Point[]][]> = {
+  heart: [[1, [[0, 14], [-13, 0], [-12, -10], [-5, -13], [0, -6], [5, -13], [12, -10], [13, 0], [0, 14]]]],
+  question: [[0, [[-8, -8], [-4, -14], [4, -14], [8, -8], [4, -2], [0, 2], [0, 6]]], [0, [[0, 13], [0, 14]]]],
+  surprise: [[1, sharp([[0, -15], [0, 5]])], [1, [[0, 13], [0, 14]]]],
+  music: [[0, sharp([[-3, 10], [-3, -12], [9, -15], [9, 6]])], [0, oval(-7, 11, 4, 3, 8)], [0, oval(5, 7, 4, 3, 8)]],
+  sleep: [[0, sharp([[-12, -4], [-2, -4], [-12, 8], [-2, 8]])], [0, sharp([[3, -14], [11, -14], [3, -5], [11, -5]])]],
+  sweat: [[2, [[0, -12], [-6, 2], [-3, 9], [3, 9], [6, 2], [0, -12]]]],
+  anger: [[1, sharp([[-12, -4], [-4, -4], [-4, -12]])], [1, sharp([[4, -12], [4, -4], [12, -4]])], [1, sharp([[12, 4], [4, 4], [4, 12]])], [1, sharp([[-4, 12], [-4, 4], [-12, 4]])]],
+};
+
+/** The agent's additions: a name under the feet, and a feeling above the head. */
+function drawLabels(g: Pen, w: World) {
+  const h = w.hero;
+  if (w.mode !== "live" || h?.state !== "live") return;
+  if (w.goal) {
+    const { text, found, total } = w.goal;
+    g.font = '26px "Patrick Hand", cursive';
+    g.textAlign = "left";
+    g.fillStyle = palette(w).ink;
+    g.fillText(total ? `${text}  ${found}/${total}` : text, 20, w.W < 560 ? 175 : 150);
+  }
+  if (w.name) {
+    g.font = '24px "Patrick Hand", cursive';
+    g.textAlign = "center";
+    g.fillStyle = palette(w).ink;
+    g.fillText(w.name, h.x, w.G + 34);
+  }
+  const e = w.emote;
+  if (e) {
+    g.save();
+    g.translate(h.x + h.face * 18, h.y - h.h * h.k - h.bob - 34 - Math.sin(w.T * 4) * 4);
+    const pop = Math.min(1, (w.T - e.since) * 6, (e.until - w.T) * 6);
+    g.scale(1.5 * pop, 1.5 * pop);
+    EMOTE_SHAPES[e.kind].forEach(([c, P], i) => line(g, w, P, c, 3.5, 290 + i));
+    g.restore();
+  }
+}
+
 export function drawWorld(g: Pen, w: World) {
   g.lineCap = g.lineJoin = "round";
   g.fillStyle = palette(w).paper;
@@ -274,11 +322,12 @@ export function drawWorld(g: Pen, w: World) {
     g.save();
     g.translate(o.x, o.y);
     g.scale(1 + o.sq, 1 - o.sq);
-    o.ss.forEach((s, i) => line(g, w, s.p, s.c, PEN, i + 30));
+    o.ss.forEach((s, i) => drawStroke(g, w, s, s.p, PEN, i + 30));
     g.restore();
   }
   if (w.hero && w.mode === "live") drawHero(g, w, w.hero);
   drawIdeas(g, w);
+  drawLabels(g, w);
   w.pending.forEach((s, i) => line(g, w, s.p, s.c, PEN, i + 60));
   if (w.current) line(g, w, w.current.p, w.current.c, PEN, 99);
 }

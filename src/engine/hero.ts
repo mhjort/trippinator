@@ -1,5 +1,5 @@
 import type { Point, Stroke } from "./geometry.ts";
-import { rig, type Rig } from "./rig.ts";
+import { rig, type Rig, type RigFix } from "./rig.ts";
 
 export type Act = "walk" | "dance" | "panic";
 
@@ -28,8 +28,8 @@ export interface Hero extends Rig {
   gone?: boolean;
 }
 
-export function birth(view: { W: number; H: number }, strokes: Stroke[], small = false): Hero {
-  const r = rig(strokes);
+export function birth(view: { W: number; H: number }, strokes: Stroke[], small = false, fix: RigFix = {}): Hero {
+  const r = rig(strokes, fix);
   return {
     ...r,
     x: r.B.cx, y: r.B.b,

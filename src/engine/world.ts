@@ -1,6 +1,7 @@
-import { box, dist, length, mod, type Point, seeded, type Stroke } from "./geometry.ts";
+import { box, dist, length, mod, type Point, seeded, type Stroke, through } from "./geometry.ts";
 import { type Act, birth, type Hero, potato } from "./hero.ts";
 import { type Idea, IDEAS } from "./ideas.ts";
+import type { Part, RigFix } from "./rig.ts";
 
 /** Everything that can change the world from outside. The log is a list of these. */
 export type Input =
@@ -16,14 +17,40 @@ export type Input =
   | { type: "no" }
   | { type: "origin" }
   | { type: "fresh" }
-  | { type: "say"; line: string; sub?: string };
+  /** The person says something to the agent. */
+  | { type: "talk"; text: string }
+  // From the agent:
+  | { type: "say"; line: string }
+  | { type: "name"; name: string }
+  | { type: "move_hero"; move: Act | "jump" | "turn" }
+  | { type: "emote"; emote: Emote }
+  /** Points run from 0 to 100, with 100 at the ground. */
+  | { type: "drop"; strokes: Stroke[]; size: number; where: "ahead" | "behind"; count?: number; treasure?: boolean }
+  /** Strokes are numbered from 1, as in the labelled picture. */
+  | { type: "fix_rig"; changes: { stroke: number; part: Part }[] }
+  /** New lines on the character. Points are percentages of the character picture. */
+  | { type: "draw_on"; strokes: (Stroke & { part: Part })[] }
+  | { type: "recolour"; c: number; strokes?: number[] }
+  | { type: "erase"; strokes: number[] }
+  | { type: "resize_hero"; size: number }
+  | { type: "goal"; text: string }
+  | { type: "switch"; id: string; on: boolean };
+
+export const EMOTES = ["heart", "question", "surprise", "music", "sleep", "sweat", "anger"] as const;
+export type Emote = (typeof EMOTES)[number];
+
+/** What the page, not the person, sends, plus what the agent sends. These do not count as being active. */
+const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch"];
+/** Seconds of silence after which the agent hears about it. After the last one it is left in peace. */
+const QUIET = [40, 120];
 
 /** Things that happened as a result. Replaying the inputs produces them again. */
 export interface WorldEvent {
   type:
     | "character_born" | "object_drawn" | "character_poked" | "turned_back" | "thunder"
     | "proposal_offered" | "proposal_accepted" | "proposal_refused" | "proposal_undone"
-    | "origin_replayed" | "started_over";
+    | "origin_replayed" | "started_over" | "human_spoke" | "human_went_quiet"
+    | "treasure_found" | "goal_reached";
   [detail: string]: unknown;
 }
 
@@ -44,6 +71,8 @@ export interface Prop {
   h: number;
   vy: number;
   sq: number;
+  /** The hero picks it up instead of jumping over it. */
+  treasure?: boolean;
 }
 
 export interface Tip {
@@ -53,6 +82,16 @@ export interface Tip {
   at: Point;
   /** Already accepted; the tag only offers to undo it. */
   settled: boolean;
+}
+
+/** Where the person's drawing sits in the square character picture. It depends only on their own strokes, so it never moves. */
+export function frame(strokes: Stroke[], size: number) {
+  const b = box(strokes), k = Math.min(3 * (size / 560), (size * 0.68) / Math.max(b.w, 1), (size * 0.68) / Math.max(b.h, 1));
+  return {
+    k,
+    toPicture: (q: Point): Point => [size / 2 + (q[0] - b.cx) * k, size / 2 + (q[1] - b.cy) * k],
+    toPage: (q: Point): Point => [b.cx + (q[0] - size / 2) / k, b.cy + (q[1] - size / 2) / k],
+  };
 }
 
 export const PEN = 6;
@@ -72,7 +111,9 @@ export class World {
   private random: () => number;
 
   mode: "draw" | "live" | "origin" = "draw";
-  caption = { title: "Draw someone", sub: "A blob with legs is plenty. Your lines are what will walk." };
+  caption: { title: string; sub: string; agent?: boolean } = { title: "Draw someone", sub: "A blob with legs is plenty. Your lines are what will walk." };
+  /** Until then the agent's line stays, and the world's own small remarks are skipped. */
+  private holdCaption = 0;
   tip: Tip | null = null;
 
   strokes: Stroke[] = [];
@@ -83,6 +124,18 @@ export class World {
   private flushAt: number | null = null;
 
   hero: Hero | null = null;
+  name = "";
+  emote: { kind: Emote; since: number; until: number } | null = null;
+  /** Lines the agent added to the character. They are numbered after the person's own. */
+  private added: Stroke[] = [];
+  private erased = new Set<number>();
+  private colours: Record<number, number> = {};
+  private size = 1;
+  /** Corrected parts by stroke number. */
+  private rigFix: RigFix = {};
+  goal: { text: string; found: number; total: number } | null = null;
+  /** The agent's dance or panic wears off, and the person's own choice comes back. */
+  private mood: { until: number; before: Act } | null = null;
   idle: Hero | null;
   props: Prop[] = [];
   /** How far the hero has carried the view along the loop. */
@@ -110,8 +163,10 @@ export class World {
   private seenThunder = false;
 
   /** Objects in the order they were drawn, for the origin replay. */
-  private drawn: { ss: Stroke[]; pan: number }[] = [];
+  drawn: { ss: Stroke[]; pan: number; treasure?: boolean }[] = [];
   origin: { n: number; total: number; rate: number; half?: boolean } | null = null;
+  private lastActive = 0;
+  private quietTold = 0;
   private timers: { at: number; run: () => void }[] = [];
 
   onEvent: (event: WorldEvent) => void = () => {};
@@ -151,6 +206,10 @@ export class World {
   // ---- inputs
 
   apply(i: Input) {
+    if (!NOT_HUMAN.includes(i.type)) {
+      this.lastActive = this.T;
+      this.quietTold = 0;
+    }
     switch (i.type) {
       case "resize": return this.resize(i.W, i.H);
       case "theme": this.baseDark = i.dark; return;
@@ -159,17 +218,146 @@ export class World {
       case "up": return this.penUp();
       case "undo": if (this.mode === "draw") this.strokes.pop(); return;
       case "go": return this.go();
-      case "act": if (this.mode === "live") this.hero!.act = i.act; return;
+      case "act":
+        if (this.mode === "live") this.hero!.act = i.act;
+        this.mood = null;
+        return;
       case "yes": return this.yes();
       case "no": return this.no();
       case "origin": return this.startOrigin();
       case "fresh": return this.fresh();
-      case "say": return this.say(i.line, i.sub);
+      case "talk":
+        this.caption = { ...this.caption, sub: `You: ${i.text}` };
+        this.onEvent({ type: "human_spoke", text: i.text });
+        return;
+      case "say":
+        this.caption = { title: i.line, sub: "", agent: true };
+        this.holdCaption = this.T + 7;
+        return;
+      case "name": this.name = i.name; return;
+      case "move_hero": return this.moveHero(i.move);
+      case "emote": this.emote = { kind: i.emote, since: this.T, until: this.T + 4 }; return;
+      case "drop": return this.drop(i);
+      case "fix_rig":
+        for (const { stroke, part } of i.changes) this.rigFix[stroke] = part;
+        return this.reshape();
+      case "draw_on": return this.drawOn(i.strokes);
+      case "recolour":
+        for (const { n } of this.figure()) if (!i.strokes || i.strokes.includes(n)) this.colours[n] = i.c;
+        return this.reshape();
+      case "erase": return this.erase(i.strokes);
+      case "resize_hero":
+        this.size = i.size;
+        return this.reshape();
+      case "goal": this.goal = i.text ? { text: i.text, found: 0, total: this.props.filter((o) => o.treasure).length } : null; return;
+      case "switch": return this.agentSwitch(i.id, i.on);
     }
   }
 
-  private say(title: string, sub = "") {
+  /** A turning point, which replaces whatever is on the page. */
+  private announce(title: string, sub = "") {
     this.caption = { title, sub };
+    this.holdCaption = 0;
+  }
+  /** A small remark, which does not interrupt the agent. */
+  private say(title: string, sub = "") {
+    if (this.T >= this.holdCaption) this.announce(title, sub);
+  }
+
+  // ---- the agent's small changes
+
+  private moveHero(move: Act | "jump" | "turn") {
+    const h = this.hero;
+    if (this.mode !== "live" || h?.state !== "live") return;
+    if (move === "turn") h.face *= -1;
+    else if (move === "jump") {
+      if (!h.air) this.leap(h, 620, 60);
+    } else {
+      const before = this.mood?.before ?? h.act;
+      this.mood = move === "walk" ? null : { until: this.T + 6, before };
+      h.act = move;
+    }
+  }
+
+  private drop({ strokes, size, where, count = 1, treasure = false }: Extract<Input, { type: "drop" }>) {
+    const h = this.hero;
+    if (this.mode !== "live" || !h) return;
+    const k = size / 100, first = h.x + h.face * this.W * (where === "ahead" ? 0.35 : -0.25);
+    for (let n = 0; n < count; n++) {
+      // Several things are spread along the way ahead, so that finding them takes a walk.
+      const x = first + h.face * n * Math.min(450, (LOOP * 0.8) / count);
+      const ss = strokes.map((s) => ({ ...s, p: through(...s.p.map((q): Point => [x + (q[0] - 50) * k, 30 + q[1] * k])) }));
+      this.drawn.push({ ss, pan: this.pan, treasure });
+      this.addProp(ss).treasure = treasure;
+    }
+    if (treasure && this.goal) this.goal.total += count;
+  }
+
+  /** The character as it is now: the person's strokes and the agent's, with their numbers. */
+  figure() {
+    return [...this.strokes, ...this.added]
+      .map((s, i) => ({ s: { ...s, c: this.colours[i + 1] ?? s.c }, n: i + 1 }))
+      .filter(({ n }) => !this.erased.has(n));
+  }
+
+  private shaped() {
+    const figure = this.figure(), fix: RigFix = {};
+    figure.forEach(({ n }, i) => this.rigFix[n] && (fix[i] = this.rigFix[n]));
+    const h = birth(this, figure.map((f) => f.s), false, fix);
+    h.ss.forEach((s, i) => (s.n = figure[i].n));
+    h.goal *= this.size;
+    return h;
+  }
+
+  /** Gives the living character its new shape without interrupting what it is doing. */
+  private reshape() {
+    const h = this.hero;
+    if (!h) return;
+    const { ss, w, h: height, B, legs, goal } = this.shaped();
+    Object.assign(h, { ss: [...ss, ...h.ss.filter((s) => s.hat)], w, h: height, B, legs, goal });
+  }
+
+  private drawOn(strokes: (Stroke & { part: Part })[]) {
+    if (!this.strokes.length) return;
+    const { toPage } = frame(this.strokes, 100);
+    for (const s of strokes) {
+      this.added.push({ c: s.c, f: s.f, p: through(...s.p.map(toPage)) });
+      this.rigFix[this.strokes.length + this.added.length] = s.part;
+    }
+    this.reshape();
+  }
+
+  private erase(numbers: number[]) {
+    const left = this.figure().filter(({ n }) => !numbers.includes(n));
+    if (!left.length) return; // somebody has to stay
+    for (const n of numbers) this.erased.add(n);
+    this.reshape();
+  }
+
+  private agentSwitch(id: string, on: boolean) {
+    if (this.mode !== "live" || this.hero?.state !== "live" || !this.ideas.some((p) => p.id === id)) return;
+    if (this.offer?.id === id) this.no();
+    this.accepted = this.accepted.filter((i) => i !== id);
+    this.refused = this.refused.filter((i) => i !== id);
+    (on ? this.accepted : this.refused).push(id);
+    if (on === this.on.has(id)) return;
+    if (this.tip?.settled) this.closeTip(); // its undo would hit the wrong thing now
+    if (on) this.switchOn(id);
+    else this.switchOff(id);
+  }
+
+  private stepTreasure() {
+    const h = this.hero;
+    if (this.mode !== "live" || h?.state !== "live") return;
+    for (const o of this.props) {
+      if (!o.treasure || o.vy || Math.abs(o.x - h.x) > (h.w * h.k + o.w) / 2 || h.y < o.y - o.h - 10) continue;
+      this.props = this.props.filter((p) => p !== o);
+      this.emote = { kind: "heart", since: this.T, until: this.T + 1.5 };
+      if (this.origin) continue; // the replay only shows it
+      const found = this.goal ? ++this.goal.found : 1, left = this.props.filter((p) => p.treasure).length;
+      this.onEvent({ type: "treasure_found", found, left });
+      if (!left && this.goal) this.onEvent({ type: "goal_reached", goal: this.goal.text });
+    }
   }
 
   private resize(W: number, H: number) {
@@ -231,14 +419,14 @@ export class World {
   private go() {
     if (this.mode !== "draw" || !this.strokes.length) return;
     this.wake();
-    this.say("It's alive", "Now draw something in its way, then lift your pen.");
+    this.announce("It's alive", "Now draw something in its way, then lift your pen.");
     const limbs = { leg: 0, arm: 0, hair: 0 };
     for (const s of this.hero!.ss) for (const e of s.seg) if (!e.ref) limbs[e.kind]++;
     this.onEvent({ type: "character_born", strokes: this.strokes.length, legs: limbs.leg, arms: limbs.arm, hair: limbs.hair });
   }
 
   private wake() {
-    this.hero = birth(this, this.strokes);
+    this.hero = this.shaped();
     this.mode = "live";
   }
 
@@ -251,13 +439,21 @@ export class World {
     this.nextOffer = 5;
     this.flushAt = null;
     this.strokes = [];
+    this.rigFix = {};
+    this.added = [];
+    this.erased.clear();
+    this.colours = {};
+    this.size = 1;
+    this.goal = null;
+    this.name = "";
+    this.emote = this.mood = null;
     this.props = [];
     this.pending = [];
     this.drawn = [];
     this.pan = this.grow = 0;
     this.hero = this.origin = null;
     this.mode = "draw";
-    this.say("Draw someone", "Someone completely different this time.");
+    this.announce("Draw someone", "Someone completely different this time.");
     this.onEvent({ type: "started_over" });
   }
 
@@ -337,7 +533,22 @@ export class World {
     this.stepOrigin(dt);
     this.stepProps(dt);
     if (this.hero && this.mode === "live") this.stepHero(this.hero, dt);
+    this.stepTreasure();
     this.stepIdeas(dt);
+    if (this.mood && this.T > this.mood.until) {
+      if (this.hero) this.hero.act = this.mood.before;
+      this.mood = null;
+    }
+    if (this.emote && this.T > this.emote.until) this.emote = null;
+    this.stepQuiet();
+  }
+
+  /** Does the person need company? Only while the character lives and nothing is being drawn. */
+  private stepQuiet() {
+    if (!this.flowing || this.mode !== "live" || this.origin) return;
+    const quiet = this.T - this.lastActive;
+    if (this.quietTold >= QUIET.length || quiet < QUIET[this.quietTold]) return;
+    this.onEvent({ type: "human_went_quiet", seconds: QUIET[this.quietTold++] });
   }
 
   private after(seconds: number, run: () => void) {
@@ -353,7 +564,7 @@ export class World {
   addProp(ss: Stroke[], offset = 0): Prop {
     const b = box(ss);
     const prop: Prop = {
-      ss: ss.map((s) => ({ c: s.c, p: s.p.map((q): Point => [q[0] - b.cx, q[1] - b.b]) })),
+      ss: ss.map((s) => ({ ...s, p: s.p.map((q): Point => [q[0] - b.cx, q[1] - b.b]) })),
       x: this.wrapX(b.cx + offset), y: Math.min(b.b, this.G - 1),
       w: b.w + PEN, h: b.h + PEN, vy: 1, sq: 0,
     };
@@ -509,7 +720,7 @@ export class World {
   /** Jump over the thing ahead, or turn back when it is too tall. */
   private meetProps(h: Hero, half: number) {
     for (const o of this.props) {
-      if (o.vy || o.y < this.G) continue;
+      if (o.treasure || o.vy || o.y < this.G) continue;
       const gap = (o.x - h.x) * h.face - o.w / 2 - half;
       if (gap >= 14 || gap <= -half || (o.x - h.x) * h.face <= 0) continue;
       if (o.h > this.H * 0.38) {
@@ -535,11 +746,11 @@ export class World {
     this.mate = null;
     const n = this.strokes.reduce((a, s) => a + s.p.length, 0);
     this.origin = { n: 0, total: n, rate: Math.max(n, 20) / 4 };
-    this.hero = null;
+    this.hero = this.mood = null;
     this.props = [];
     this.pan = this.grow = 0;
     this.mode = "origin";
-    this.say("In the beginning, there was a line.");
+    this.announce("In the beginning, there was a line.");
     this.onEvent({ type: "origin_replayed" });
   }
 
@@ -549,10 +760,10 @@ export class World {
     o.n += dt * o.rate;
     if (o.n > o.total * 0.5 && !o.half) {
       o.half = true;
-      this.say("Nobody knew yet what it would become.");
+      this.announce("Nobody knew yet what it would become.");
     }
     if (o.n - o.total <= o.rate * 0.9) return;
-    this.say("Then it got up.");
+    this.announce("Then it got up.");
     this.wake();
     const then = (seconds: number, run: () => void) =>
       this.after(seconds, () => {
@@ -561,13 +772,13 @@ export class World {
     this.drawn.forEach((d, i) =>
       then((2600 + i * 1400) / 1000, () => {
         d.pan = this.pan;
-        this.addProp(d.ss);
+        this.addProp(d.ss).treasure = d.treasure;
       }),
     );
     const start = 2600 + this.drawn.length * 1400;
     this.accepted.forEach((id, i) => then((start + i * 1400) / 1000, () => this.switchOn(id)));
     then((start + 100 + this.accepted.length * 1400) / 1000, () => {
-      this.say("And the world began to fill.", "Your move.");
+      this.announce("And the world began to fill.", "Your move.");
       this.origin = null;
       this.nextOffer = 5;
     });

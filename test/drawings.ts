@@ -1,16 +1,6 @@
 // Saved drawings for the rig, as a person would draw them on a 1000 x 700 page.
-import { oval, type Point, type Stroke } from "../src/engine/geometry.ts";
+import { oval, type Point, type Stroke, through } from "../src/engine/geometry.ts";
 
-/** A hand-drawn line through some corners, with a point every few pixels. */
-export function through(...corners: Point[]): Point[] {
-  const out: Point[] = [corners[0]];
-  for (let i = 1; i < corners.length; i++) {
-    const [a, b] = [corners[i - 1], corners[i]];
-    const n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 6));
-    for (let j = 1; j <= n; j++) out.push([a[0] + ((b[0] - a[0]) * j) / n, a[1] + ((b[1] - a[1]) * j) / n]);
-  }
-  return out;
-}
 const s = (p: Point[], c = 0): Stroke => ({ c, p });
 
 export const drawings: Record<string, Stroke[]> = {

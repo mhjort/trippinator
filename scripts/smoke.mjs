@@ -42,7 +42,7 @@ async function trip(transport, check) {
     const poke = () => [1, 2].forEach(() => socket.send(JSON.stringify({ type: "log", entries: [entry] })));
     await check({ url, call, poke, pushed, printed: () => printed });
     assert.equal(await call("say", { move_id: 1, line: "boing" }), "shown");
-    await until(() => heard.some((m) => m.type === "say" && m.line === "boing"));
+    await until(() => heard.some((m) => m.type === "do" && m.inputs[0].line === "boing"));
     assert.match(await call("say", { move_id: 2, line: "twice?" }), /No move/, "a resent entry must not count twice");
     socket.close();
     console.log("ok", transport);

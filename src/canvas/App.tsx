@@ -6,6 +6,21 @@ import type { Trip } from "./trip.ts";
 const PENS = ["Ink", "Red", "Blue", "White"];
 const ACTS: Act[] = ["walk", "dance", "panic"];
 
+function Talk({ onSay }: { onSay: (text: string) => void }) {
+  const [text, setText] = useState("");
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim()) onSay(text.trim());
+        setText("");
+      }}
+    >
+      <input value={text} onChange={(e) => setText(e.target.value)} maxLength={200} placeholder="Say something…" aria-label="Say something" />
+    </form>
+  );
+}
+
 export function App({ trip }: { trip: Trip }) {
   const view = useSyncExternalStore(trip.subscribe, trip.snapshot);
   const [pen, setPen] = useState(0);
@@ -22,7 +37,7 @@ export function App({ trip }: { trip: Trip }) {
     <>
       <canvas ref={canvas} aria-label="Drawing area" />
       <header aria-live="polite">
-        <h1>{caption.title}</h1>
+        <h1 className={caption.agent ? "agent" : undefined}>{caption.title}</h1>
         <p>{caption.sub}</p>
       </header>
       {tip && (
@@ -49,6 +64,7 @@ export function App({ trip }: { trip: Trip }) {
             ))}
           </div>
         )}
+        {mode !== "origin" && <Talk onSay={(text) => trip.input({ type: "talk", text })} />}
         {mode === "draw" ? (
           <div>
             <button disabled={view.empty} onClick={() => trip.input({ type: "undo" })}>Undo</button>

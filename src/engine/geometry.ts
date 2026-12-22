@@ -3,6 +3,8 @@ export type Point = [number, number];
 export interface Stroke {
   c: number;
   p: Point[];
+  /** Filled with its colour. */
+  f?: boolean;
 }
 export interface Box {
   x: number;
@@ -62,4 +64,14 @@ export function seeded(seed: number) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/** A line through some corners, with a point every few pixels so that it bends and shivers like a drawn one. */
+export function through(...corners: Point[]): Point[] {
+  const out: Point[] = [corners[0]];
+  for (let i = 1; i < corners.length; i++) {
+    const [a, b] = [corners[i - 1], corners[i]], n = Math.max(1, Math.round(dist(a, b) / 6));
+    for (let j = 1; j <= n; j++) out.push([a[0] + ((b[0] - a[0]) * j) / n, a[1] + ((b[1] - a[1]) * j) / n]);
+  }
+  return out;
 }

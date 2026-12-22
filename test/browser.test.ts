@@ -1,6 +1,6 @@
 // The real thing: Chrome, the local server and a pretend agent.
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -51,6 +51,16 @@ test("draw, come alive, hear the agent, lose the connection, and replay it all",
     await page.getByRole("button", { name: "Bring it to life" }).click();
     await title("It's alive");
     assert.match(await call("wait_for_move"), /^move id=1 kind=character_born strokes=6 legs=2 arms=2/);
+    for (const view of ["character", "rig", "scene"]) {
+      const { content } = (await client.callTool({ name: "look", arguments: { view } })) as { content: { type: string; data?: string; text?: string }[] };
+      const png = Buffer.from(content[0].data!, "base64");
+      assert.equal(png.toString("latin1", 1, 4), "PNG");
+      assert(png.length > 3000, `the ${view} picture should not be empty`);
+      assert.match(content[1].text!, /1:body 2:body 3:arm 4:arm 5:leg 6:leg/);
+      if (shots) writeFileSync(join(shots, `look-${view}.png`), png);
+    }
+    await call("act", { name: "Kevin", emote: "sweat", drop: { strokes: [{ colour: "red", points: [[0, 100], [0, 40], [50, 0], [100, 40], [100, 100], [0, 100]] }] } });
+    assert.match(await call("update_world", { add: [{ kind: "character", text: "Kevin is afraid of Tuesdays" }] }), /1\. character: Kevin/);
     await call("say", { move_id: 1, line: "His name is Kevin" });
     await title("His name is Kevin");
     await page.waitForTimeout(1500);
@@ -64,6 +74,17 @@ test("draw, come alive, hear the agent, lose the connection, and replay it all",
     await shot("4-ghost");
     await page.getByRole("button", { name: "Do it" }).click();
     assert.match(await call("wait_for_move"), /kind=proposal_accepted proposal="mate"/);
+
+    await page.getByRole("textbox", { name: "Say something" }).fill('He "hates"\\n doors');
+    await page.keyboard.press("Enter");
+    assert.match(await call("wait_for_move"), /kind=human_spoke text="He \\"hates/);
+
+    // At night the page's own text must turn light too, or nobody can read it.
+    const ink = () => page.locator("h1").evaluate((e) => Number(getComputedStyle(e).color.match(/\d+/)![0]));
+    assert(await ink() < 100);
+    await call("change_world", { switch_on: ["night"] });
+    await page.waitForTimeout(200);
+    assert(await ink() > 200, "the text should be light at night");
 
     // Drop the connection. Things drawn meanwhile must still reach the log.
     await page.evaluate(() => (window as any).trip.link.socket.close());

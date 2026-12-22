@@ -1,4 +1,5 @@
 import type { Point } from "../engine/geometry.ts";
+import { drawPicture, pictureSize, summary, type View } from "../engine/picture.ts";
 import { drawWorld } from "../engine/render.ts";
 import { Session, STEP } from "../engine/session.ts";
 import type { Input } from "../engine/world.ts";
@@ -10,7 +11,7 @@ const media = (query: string) => matchMedia(`(prefers-${query})`);
 /** Runs the world on this page: clock, canvas, pen and connection. React only shows `view`. */
 export class Trip {
   readonly session: Session;
-  private link = new Link((line) => this.input({ type: "say", line }, "agent"));
+  private link = new Link({ do: (input) => this.input(input, "agent"), look: (view) => this.picture(view) });
   private listeners = new Set<() => void>();
   private view!: ReturnType<Trip["look"]>;
   private viewKey = "";
@@ -38,6 +39,15 @@ export class Trip {
     this.session.input(input, author);
     this.refresh();
   };
+
+  private async picture(view: View) {
+    const w = this.session.world, canvas = new OffscreenCanvas(...pictureSize(w, view));
+    drawPicture(canvas.getContext("2d") as unknown as CanvasRenderingContext2D, w, view);
+    const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
+    let binary = "";
+    for (const b of bytes) binary += String.fromCharCode(b);
+    return { png: btoa(binary), summary: summary(w) };
+  }
 
   // ---- what React needs to know
 

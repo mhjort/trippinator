@@ -1,10 +1,9 @@
 // "It feels the same as the prototype": the port must make the same drawing calls as the original, frame by frame.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Point, seeded, type Stroke } from "../src/engine/geometry.ts";
+import { type Point, seeded, type Stroke, through } from "../src/engine/geometry.ts";
 import { drawWorld } from "../src/engine/render.ts";
 import { type Input, World } from "../src/engine/world.ts";
-import { through } from "./drawings.ts";
 import { runPrototype } from "./prototype.ts";
 import { recorder } from "./recorder.ts";
 

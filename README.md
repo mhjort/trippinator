@@ -2,15 +2,17 @@
 
 *Hallucinate responsibly.* A Claude Code plugin for playing with an agent instead of assigning it work. See [PLAN.md](PLAN.md) and [docs/decisions.md](docs/decisions.md).
 
-**Status: milestone 1.** Draw someone, bring them to life, and draw things in their way. The agent hears about it and comments. Everything is logged and can be replayed exactly.
+**Status: milestone 2.** Draw someone and bring them to life. The agent looks at your drawing, names them, and plays along: it talks, reacts, draws things of its own and remembers the story. Draw more, or type to it on the page. Everything is logged and can be replayed exactly. Some [sample sessions](docs/sessions.md).
 
 ## Try it
 
 `dist/` is committed, so running the plugin needs no install. Use one session per project folder at a time.
 
 ```sh
-claude --model sonnet --plugin-dir ~/Projects/own/trippinator --allowedTools 'mcp__plugin_trip_canvas__*'
+claude --model claude-sonnet-5-6 --plugin-dir ~/Projects/own/trippinator --allowedTools 'mcp__plugin_trip_canvas__*'
 ```
+
+On the author's machine, use `claude-personal` instead of `claude`. If your account has no Sonnet 5.6, `--model sonnet` works too.
 
 Type `/trip:start` and open the address it prints.
 
@@ -29,6 +31,8 @@ npm test           # needs a build and Google Chrome
 npm run replay -- .trip/<session-id>/events.jsonl
 node scripts/bench.mjs <folder of a running trip>   # 10 moves, about a minute
 ```
+
+`evals/run.sh .trip/eval/1` plays five live sessions with scripted drawings and prints what the agent did. It uses tmux, Chrome and your Claude quota. `TRIP_MODE=long` plays longer ones, and `TRIP_MODE=ask` checks that plain requests really happen.
 
 - `src/engine/`: rig, world, drawing and replay. No browser, no clock, no randomness.
 - `src/canvas/`: the page.

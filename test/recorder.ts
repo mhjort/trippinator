@@ -14,11 +14,11 @@ export function recorder() {
   const pen = new Proxy({} as Record<string, unknown>, {
     get(_, name: string) {
       if (name in state) return state[name as keyof typeof fresh];
-      return (...args: number[]) => {
+      return (...args: (number | string)[]) => {
         if (name === "save") stack.push({ ...state });
         if (name === "restore") state = stack.pop()!;
         const paint = (PAINTS[name] ?? []).map((k) => (k === "globalAlpha" ? Number(state[k]).toFixed(9) : state[k]));
-        calls.push([name, ...args.map((a) => (Math.round(a * 1e6) / 1e6 || 0).toString()), ...paint].join(" "));
+        calls.push([name, ...args.map((a) => typeof a === "string" ? a : (Math.round(a * 1e6) / 1e6 || 0).toString()), ...paint].join(" "));
       };
     },
     set: (_, name: string, value) => ((state as Record<string, unknown>)[name] = value, true),

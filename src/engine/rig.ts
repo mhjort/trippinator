@@ -1,6 +1,10 @@
 import { type Box, box, dist, inside, length, type Point, type Stroke } from "./geometry.ts";
 
+/** Hair is anything that sways: tails and ears too. */
 export type LimbKind = "leg" | "arm" | "hair";
+export type Part = LimbKind | "body";
+/** Corrections by stroke index, for when the guess is wrong. */
+export type RigFix = Record<number, Part>;
 
 /** A part of a stroke, up to point index `to`, that swings around the pivot (x, y). */
 export interface Limb {
@@ -17,6 +21,8 @@ export interface RigStroke extends Stroke {
   /** Empty for strokes that belong to the body. */
   seg: Limb[];
   hat?: boolean;
+  /** Its number in the labelled picture. */
+  n?: number;
 }
 export interface Rig {
   ss: RigStroke[];
@@ -30,19 +36,20 @@ export interface Rig {
  * Work out which of the person's strokes are body, legs, arms and hair. Nothing is redrawn:
  * points are only moved so that (0, 0) is the middle of the feet.
  */
-export function rig(source: Stroke[]): Rig {
+export function rig(source: Stroke[], fix: RigFix = {}): Rig {
   const B = box(source);
-  const ss: RigStroke[] = source.map((s) => ({ c: s.c, p: s.p.map((q): Point => [q[0] - B.cx, q[1] - B.b]), seg: [] }));
-  const parts = ss.map((s) => {
+  const ss: RigStroke[] = source.map((s) => ({ c: s.c, ...(s.f && { f: true }), p: s.p.map((q): Point => [q[0] - B.cx, q[1] - B.b]), seg: [] }));
+  const parts = ss.map((s, i) => {
     const b = box([s]);
-    return { s, b, area: b.w * b.h, closed: s.p.length > 5 && dist(s.p[0], s.p.at(-1)!) < length(s) * 0.18 };
+    return { s, b, fix: fix[i] as Part | undefined, area: b.w * b.h, closed: s.p.length > 5 && dist(s.p[0], s.p.at(-1)!) < length(s) * 0.18 };
   });
-  type Part = (typeof parts)[number];
+  type Piece = (typeof parts)[number];
 
   // The body is the biggest closed shape, or the biggest stroke when nothing is closed.
-  const pool = parts.some((i) => i.closed) ? parts.filter((i) => i.closed) : parts;
+  const free = parts.filter((i) => !i.fix || i.fix === "body"), able = free.length ? free : parts;
+  const pool = able.some((i) => i.closed) ? able.filter((i) => i.closed) : able;
   const body = pool.reduce((a, b) => (b.area > a.area ? b : a));
-  const core = new Set<Part>([body]);
+  const core = new Set<Piece>([body]);
   // A head: closed, above the body, roughly centred.
   for (const i of parts)
     if (i.closed && i.area > body.area * 0.12 && i.b.cy < body.b.cy && Math.abs(i.b.cx - body.b.cx) < body.b.w * 0.6) core.add(i);
@@ -57,6 +64,10 @@ export function rig(source: Stroke[]): Rig {
       Math.abs(i.b.cx - body.b.cx) < Math.max(body.b.w * 0.3, 12)
     )
       core.add(i);
+
+  for (const i of parts)
+    if (i.fix === "body") core.add(i);
+    else if (i.fix && i !== body) core.delete(i);
 
   const near = (s: Stroke, points: Point[]) => {
     let d = 1e9, k = 0, o = 0;
@@ -76,11 +87,11 @@ export function rig(source: Stroke[]): Rig {
     .sort((a, b) => a.n.d - b.n.d);
 
   const limbs: Limb[] = [];
-  const done: Part[] = [];
+  const done: Piece[] = [];
   for (const i of rest) {
     // Closer to another limb than to the body: a hand, a shoe. It moves with that limb.
     let host: Limb | null = null, hostDistance = i.n.d * 0.6;
-    for (const d of done) {
+    if (!i.fix) for (const d of done) {
       const n = near(i.s, d.s.p);
       if (n.d < hostDistance) {
         hostDistance = n.d;
@@ -99,7 +110,8 @@ export function rig(source: Stroke[]): Rig {
       const tip = P.slice(from, to + 1).reduce((m, q) => (dist(q, pivot) > dist(m, pivot) ? q : m), pivot);
       const dx = tip[0] - pivot[0], dy = tip[1] - pivot[1];
       const kind: LimbKind =
-        tip[1] > -B.h * 0.22 && dy > Math.abs(dx) * 0.4 ? "leg"
+        i.fix && i.fix !== "body" ? i.fix
+        : tip[1] > -B.h * 0.22 && dy > Math.abs(dx) * 0.4 ? "leg"
         : dy < 0 && Math.abs(dx) < -dy * 0.8 && pivot[1] < body.b.cy ? "hair"
         : "arm";
       const limb: Limb = { to, x: pivot[0], y: pivot[1], kind, tx: tip[0], ph: 0, side: dx < 0 ? -1 : 1 };

@@ -1,0 +1,70 @@
+// Five characters and five objects, drawn the way a person might, for playing whole sessions.
+import { oval, type Point, sharp, through } from "../src/engine/geometry.ts";
+
+type Pen = "Ink" | "Red" | "Blue" | "White";
+export type Sketch = [Pen, Point[]][];
+const o = (x: number, y: number, a: number, b = a) => through(...oval(x, y, a, b, 28));
+const l = (...p: Point[]) => through(...sharp(p));
+
+export const cast: Record<string, { sketch: Sketch; seen: string; object: Sketch; talk: string }> = {
+  faceless: {
+    seen: "a stick figure with a blue head and no face at all",
+    sketch: [["Blue", o(450, 190, 55, 50)], ["Ink", l([450, 240], [452, 370])], ["Ink", l([448, 280], [380, 330])], ["Ink", l([454, 282], [520, 325])], ["Ink", l([452, 370], [405, 470])], ["Ink", l([452, 370], [500, 472])]],
+    object: [["Red", o(700, 480, 30, 30)]],
+    talk: "it is a planet",
+  },
+  cat: {
+    seen: "a cat with a very long curly tail, whiskers and pointed ears",
+    sketch: [
+      ["Ink", o(420, 330, 95, 45)], ["Ink", o(530, 265, 42, 36)],
+      ["Ink", l([500, 240], [500, 200], [522, 232])], ["Ink", l([540, 231], [562, 198], [564, 242])],
+      ["Ink", o(518, 260, 4)], ["Ink", o(546, 260, 4)],
+      ["Ink", l([556, 274], [610, 266])], ["Ink", l([556, 280], [612, 286])],
+      ["Ink", l([360, 362], [352, 440])], ["Ink", l([392, 372], [392, 442])], ["Ink", l([450, 372], [452, 440])], ["Ink", l([482, 360], [492, 440])],
+      ["Ink", through([328, 320], [270, 280], [240, 200], [270, 140], [320, 150], [325, 190], [295, 200])],
+    ],
+    object: [["Blue", l([640, 520], [660, 480], [740, 480], [760, 520], [640, 520])], ["Ink", o(700, 465, 12, 6)]],
+    talk: "she stole that from a bishop",
+  },
+  robot: {
+    seen: "a square robot with one eye, an antenna and three legs",
+    sketch: [
+      ["Ink", l([400, 260], [520, 260], [520, 390], [400, 390], [400, 262])], ["Ink", l([425, 190], [495, 190], [495, 255], [425, 255], [425, 192])],
+      ["Red", o(460, 220, 14)], ["Ink", l([460, 190], [460, 140])], ["Red", o(460, 130, 9)],
+      ["Ink", l([418, 392], [410, 480])], ["Ink", l([460, 392], [460, 482])], ["Ink", l([502, 392], [512, 480])],
+      ["Ink", l([398, 300], [340, 340])],
+    ],
+    object: [["Red", o(700, 440, 34, 42)], ["Ink", through([700, 482], [708, 505], [696, 530], [704, 555])]],
+    talk: "the balloon is his boss",
+  },
+  octopus: {
+    seen: "a round head with a sad mouth and eight dangling legs",
+    sketch: [
+      ["Blue", o(460, 250, 100, 80)], ["Ink", o(430, 235, 8)], ["Ink", o(490, 235, 8)], ["Ink", through([430, 290], [460, 272], [490, 290])],
+      ...[380, 402, 424, 446, 470, 494, 518, 540].map((x, i): Sketch[number] => ["Blue", through([x, 312 + (i > 0 && i < 7 ? 12 : -6)], [x - 10 + i * 2, 370], [x + 8, 420], [x - 4 + i, 470])]),
+    ],
+    object: [["Ink", l([640, 540], [640, 440], [770, 440], [770, 540], [640, 540])], ["Ink", l([680, 440], [660, 400])], ["Ink", l([730, 440], [755, 398])], ["White", l([655, 455], [755, 455], [755, 525], [655, 525], [655, 455])]],
+    talk: "it only shows the weather from 1987",
+  },
+  snowman: {
+    seen: "a snowman of three balls with a red hat, buttons and no legs",
+    sketch: [
+      ["Ink", o(460, 400, 75, 68)], ["Ink", o(460, 285, 52, 48)], ["Ink", o(460, 200, 36, 34)],
+      ["Red", l([420, 168], [500, 168])], ["Red", l([435, 166], [435, 120], [485, 120], [485, 166])],
+      ["Ink", o(448, 194, 3)], ["Ink", o(472, 194, 3)], ["Red", l([460, 202], [490, 208], [461, 210])], ["Ink", o(460, 275, 4)], ["Ink", o(460, 300, 4)],
+      ["Ink", l([410, 280], [340, 230])], ["Ink", l([510, 280], [580, 235])],
+    ],
+    object: [["Red", through([660, 540], [650, 500], [680, 470], [690, 430], [710, 470], [740, 500], [730, 540], [660, 540])]],
+    talk: "he is in love with the fire",
+  },
+  longNeck: {
+    seen: "an animal with an enormous neck, a tiny head and very short legs",
+    sketch: [
+      ["Ink", o(400, 420, 90, 42)], ["Ink", l([465, 392], [560, 130])], ["Ink", o(572, 116, 20, 14)], ["Ink", o(576, 112, 2)],
+      ["Ink", l([340, 452], [340, 480])], ["Ink", l([370, 460], [370, 482])], ["Ink", l([430, 460], [430, 482])], ["Ink", l([460, 452], [460, 480])],
+      ["Red", o(380, 415, 10)], ["Red", o(415, 425, 10)], ["Red", o(400, 400, 8)],
+    ],
+    object: [["Ink", l([660, 540], [660, 420], [700, 380], [740, 420], [740, 540], [660, 540])], ["Ink", l([690, 540], [690, 500], [712, 500], [712, 540])]],
+    talk: "nobody has ever told her about ceilings",
+  },
+};
