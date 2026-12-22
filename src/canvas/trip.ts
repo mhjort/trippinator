@@ -29,6 +29,9 @@ export interface Tool {
   mirror: boolean;
 }
 
+/** How long the world waits for one more stroke, and for one after a new colour or tool was picked, in ms. */
+const REST = 1100, REST_AFTER_TOOL = 2500;
+
 /** Runs the world on this page: clock, canvas, pen and connection. React only shows `view`. */
 export class Trip {
   readonly session: Session;
@@ -36,6 +39,8 @@ export class Trip {
   private listeners = new Set<() => void>();
   private view!: ReturnType<Trip["look"]>;
   private viewKey = "";
+  private drawingNow = false;
+  private restUntil = 0;
 
   constructor(sandbox: Sandbox) {
     const dark = media("color-scheme: dark");
@@ -132,6 +137,23 @@ export class Trip {
 
   // ---- the canvas
 
+  /** They are choosing a colour or a tool for the next stroke. */
+  picking() {
+    if (this.session.world.unfinished) this.restUntil = Math.max(this.restUntil, performance.now() + REST_AFTER_TOOL);
+  }
+
+  /** The world stands still while somebody draws in it. The log counts steps, not time, so a replay just has no pause. */
+  private paused(now: number) {
+    const w = this.session.world;
+    if (w.mode !== "live" || w.hero?.state !== "live" || w.turn) return false;
+    if (this.drawingNow) return true;
+    if (!w.unfinished || !this.restUntil) return false;
+    if (now < this.restUntil) return true;
+    this.restUntil = 0;
+    this.input({ type: "done" }, "canvas");
+    return false;
+  }
+
   attach(canvas: HTMLCanvasElement, holding: () => Tool) {
     const pen = canvas.getContext("2d")!, world = this.session.world, stop = new AbortController();
 
@@ -171,6 +193,7 @@ export class Trip {
       if (pointer !== null || e.button || world.mode === "origin") return;
       pointer = e.pointerId;
       canvas.setPointerCapture(pointer);
+      this.drawingNow = true;
       tool = holding();
       from = at(e);
       if (tool.kind === "lens") return void (loop = [from]);
@@ -196,6 +219,8 @@ export class Trip {
     const up = (e: PointerEvent) => {
       if (e.pointerId !== pointer) return;
       pointer = null;
+      this.drawingNow = false;
+      this.restUntil = performance.now() + REST;
       if (tool.kind === "fill") return;
       if (tool.kind === "lens") {
         this.input({ type: "peek", p: loop });
@@ -211,6 +236,7 @@ export class Trip {
     };
     on("pointerup", up);
     on("pointercancel", up);
+    on("lostpointercapture", up);
 
     let last = performance.now(), owed = 0, request = 0;
     const frame = (now: number) => {
@@ -218,6 +244,7 @@ export class Trip {
       last = now;
       // On a 60 Hz screen, take exactly one step per frame instead of now and then none or two.
       if (Math.abs(dt - STEP) < 0.003) dt = STEP;
+      if (this.paused(now)) dt = owed = 0;
       for (owed += dt; owed >= STEP - 1e-9; owed -= STEP) {
         this.session.step();
         if (this.session.tick % 300 === 0) this.session.mark();
@@ -234,6 +261,7 @@ export class Trip {
       cancelAnimationFrame(request);
       resize.disconnect();
       stop.abort();
+      this.drawingNow = false;
     };
   }
 }

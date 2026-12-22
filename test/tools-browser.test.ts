@@ -68,6 +68,34 @@ test("draw a character with the tools, and bring it to life", { timeout: 60_000 
     const inTheWay = () => page.evaluate(() => [...document.querySelectorAll("nav > *, .strip, .corner")].reduce((a, e) => a + e.clientWidth * e.clientHeight, 0) / (innerWidth * innerHeight));
     assert.equal(await page.getByRole("button", { name: "Brush" }).count(), 0, "the tools fold away when it comes alive");
     assert(await inTheWay() < 0.06, `${await inTheWay()}`);
+    // The world stands still from the first touch until a moment after the last stroke.
+    const moment = () => page.evaluate(() => { const { session } = (window as any).trip, w = session.world; return { tick: session.tick, x: w.hero.x + w.pan, things: w.props.length }; });
+    const line = async (x: number) => { await page.mouse.move(x, 180); await page.mouse.down(); await page.mouse.move(x + 20, 220); await page.mouse.move(x + 40, 180); };
+    await page.keyboard.press("p");
+    assert.equal(await page.locator("canvas").getAttribute("data-tool"), "pen");
+    await page.waitForTimeout(300);
+    await line(720);
+    const still = await moment();
+    await page.waitForTimeout(500);
+    assert.deepEqual(await moment(), still, "still while the pen is down");
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    assert.deepEqual(await moment(), still, "and between two strokes");
+    await line(780);
+    await page.mouse.up();
+    await press("Tools");
+    await press("Red pen");
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await moment(), still, "and while they pick a colour");
+    await page.waitForTimeout(1500);
+    const moving = await moment();
+    assert(moving.tick > still.tick + 10 && moving.x !== still.x, "then it goes on");
+    assert.equal(moving.things, still.things + 1, "with both strokes as one thing");
+    await page.mouse.click(900, 200);
+    const tapped = (await moment()).tick;
+    await page.waitForTimeout(250);
+    assert((await moment()).tick > tapped + 5, "a tap does not stop it");
+    await press("Tools");
     // Colour and erase while it walks.
     await press("Tools");
     await press("Fill");

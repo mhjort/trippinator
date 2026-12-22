@@ -28,6 +28,8 @@ export type Input =
   | { type: "redo" }
   /** `roll`: a round character is a ball. Older logs do not have it. */
   | { type: "go"; roll?: boolean; forms?: boolean }
+  /** The person has finished drawing: no need to wait for one more stroke. */
+  | { type: "done" }
   /** What the drawing is: a car, a ship, a bird. */
   | { type: "form"; form: Form }
   | { type: "physics"; on: boolean }
@@ -75,7 +77,7 @@ export const EMOTES = ["heart", "question", "surprise", "music", "sleep", "sweat
 export type Emote = (typeof EMOTES)[number];
 
 /** What the page, not the person, sends, plus what the agent sends. These do not count as being active. */
-const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch", "offer", "page", "problem", "answer", "wish_done", "style", "physics", "form"];
+const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch", "offer", "page", "problem", "answer", "wish_done", "style", "physics", "form", "done"];
 /** Seconds of silence after which the agent hears about it. After the last one it is left in peace. */
 const QUIET = [40, 120];
 
@@ -367,6 +369,7 @@ export class World {
         else if (i.forms && this.hero) this.setForm(guessForm(this.hero));
         this.born();
         return;
+      case "done": return this.finish();
       case "form": return this.setForm(i.form);
       case "physics": return this.setPhysics(i.on);
       case "act":
@@ -989,6 +992,15 @@ export class World {
     this.onEvent({ type: "human_changed_character", strokes: this.stuck, ...(erased && { erased }), ...(coloured && { coloured }) });
     this.stuck = 0;
     this.touchUps = { erased: 0, coloured: 0 };
+  }
+  /** Has something been drawn, erased or coloured that may still get another stroke? */
+  get unfinished() {
+    return this.pending.length + this.stuck + this.touchUps.erased + this.touchUps.coloured > 0;
+  }
+  private finish() {
+    if (this.current) return;
+    this.flush();
+    this.posing = Math.min(this.posing, this.T);
   }
   private get still() {
     return (!!this.current && this.onHero) || this.T < this.posing || this.away;

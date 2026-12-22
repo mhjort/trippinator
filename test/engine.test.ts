@@ -249,3 +249,20 @@ test("the agent can switch ideas, and a later undo cannot hit the wrong one", ()
   w.apply({ type: "switch", id: "night", on: false });
   assert(!w.dark);
 });
+
+test("done: the drawing lands at once, and a replay agrees", () => {
+  const entries: Entry[] = [];
+  const session = new Session("done", { seed: 3, W: 1000, H: 700 }, (e) => entries.push(e)), { world: w } = session;
+  const step = (n: number) => { while (n--) session.step(); };
+  for (const i of [...drawings.stickFigure.flatMap(draw), { type: "go" } as const]) session.input(i);
+  step(200);
+  const [down, ...rest] = rock(800, 60);
+  for (const i of [down, { type: "done" } as const, ...rest]) session.input(i);
+  assert.deepEqual([w.props.length, w.unfinished], [0, true], "not in the middle of a stroke");
+  session.input({ type: "done" });
+  assert.deepEqual([w.props.length, w.unfinished], [1, false]);
+  step(200);
+  assert.equal(w.props.length, 1);
+  session.mark();
+  assert.deepEqual(replay(entries).entries, entries);
+});

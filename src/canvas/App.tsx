@@ -157,6 +157,8 @@ export function App({ trip }: { trip: Trip }) {
   const canvas = useRef<HTMLCanvasElement>(null), held = useRef(tool);
   held.current = tool;
   /** Picking a colour while erasing means that you want to draw again. */
+  // The world stays still while they choose what to draw with next.
+  useEffect(() => trip.picking(), [trip, tool, open]);
   const change = (c: Partial<Tool>) => setTool((t) => ({ ...t, ...(c.colour !== undefined && inkless(t) && { kind: "pen" }), ...c }));
 
   useEffect(() => trip.attach(canvas.current!, () => held.current), [trip]);

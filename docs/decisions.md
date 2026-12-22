@@ -244,3 +244,10 @@ The drawing may be a person, an animal, a car, a ship, something that flies, a s
 - **The kind is about moving, not about the story.** A car gets problems, uses things and goes through doors like everybody else.
 - Flying is only drawn higher. For everything else the character is on the ground, except that it passes over low things without a jump.
 - Old logs have no kind, so they replay as before.
+
+## 16. The world waits while you draw
+
+- From the first touch until 1.1 seconds after the last stroke, nothing moves. Picking a colour or a tool makes it wait 2.5 seconds, so a drawing in several colours stays one thing. The same goes for the eraser, and for the magnifying glass while it is held. A tap is no drawing, so the character still reacts at once.
+- The canvas just takes no steps. The log counts steps, not time, so a replay is exact and has no pauses in it.
+- When the wait is over the drawing lands at once (input `done`), instead of after the engine's own 0.85 seconds.
+- The agent can still talk and act during the pause. Its page waits until the drawing is done.
