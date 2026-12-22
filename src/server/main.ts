@@ -15,6 +15,7 @@ import { curve } from "../engine/geometry.ts";
 import { type Mood, MOODS } from "../engine/pages.ts";
 import { OUTCOMES, USES } from "../engine/problem.ts";
 import { STYLE_NOTES, STYLES } from "../engine/styles.ts";
+import { FORM_NOTES, FORMS } from "../engine/form.ts";
 import { WAYS } from "../engine/gate.ts";
 import { PLACES } from "../engine/wishes.ts";
 import type { Proposal, Sandbox } from "../engine/script.ts";
@@ -73,6 +74,8 @@ const MOVES: WorldEvent["type"][] = ["character_born", "object_drawn", "proposal
 async function passOn({ type, id: proposal, ...detail }: WorldEvent) {
   proposals.heard({ type, id: proposal, ...detail });
   if (!MOVES.includes(type)) return;
+  // The agent has turned this page itself, and must not turn another one.
+  if (type === "problem_solved" && detail.how === "door") return;
   const move: Move = { id: nextMove++, kind: type, detail: proposal ? { proposal, ...detail } : detail };
   sentAt.set(move.id, record({ kind: "move", author: "human", move, transport: link.transport }));
   await link.notifyAgent(move);
@@ -280,6 +283,7 @@ mcp.registerTool(
     inputSchema: z.strictObject({
       wish,
       style,
+      moves_as: z.enum([...FORMS, "ball"]).optional().describe(`What the drawing is, and so how it moves. Correct it when the guess in character_born or look is wrong, or when it turns into something else. ${Object.entries(FORM_NOTES).map(([k, v]) => `${k}: ${v}`).join(". ")}.`),
       physics,
       name: z.string().max(24).optional(),
       move: z.enum(["walk", "stand", "dance", "panic", "jump", "turn"]).optional(),
@@ -298,8 +302,10 @@ mcp.registerTool(
         .optional(),
     }),
   },
-  async ({ name, move, emote, drop, wish, style, physics }) => {
+  async ({ name, move, emote, drop, wish, style, physics, moves_as }) => {
     const inputs: Input[] = style ? [{ type: "style", style }] : [];
+    if (moves_as === "ball") physics = true;
+    else if (moves_as) inputs.push({ type: "form", form: moves_as });
     if (physics !== undefined) inputs.push({ type: "physics", on: physics });
     if (name !== undefined) inputs.push({ type: "name", name });
     if (move) inputs.push({ type: "move_hero", move });
@@ -446,7 +452,7 @@ mcp.registerTool(
     _meta,
     description:
       "The human drew or said something while there is a problem. Decide what it is and what it does. The character fetches it and uses it at once. " +
-      "You hear problem_solved when it is past the problem.",
+      "You hear problem_solved when it is past the problem. If it is something to go into, such as a door, use turn_page with way door instead: that solves it.",
     inputSchema: z.strictObject({
       thing: z.number().int().optional().describe("The number from the move or from look. Leave out for the last thing the human drew."),
       use: z.enum(USES).describe("give: hands it over. throw. climb: a ladder, bridge or ramp, to get over it. ride: sits on it and goes. wear: a disguise, a hat. talk: words only, no thing."),

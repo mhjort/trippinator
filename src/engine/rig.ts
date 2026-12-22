@@ -21,6 +21,8 @@ export interface RigStroke extends Stroke {
   /** Empty for strokes that belong to the body. */
   seg: Limb[];
   hat?: boolean;
+  /** The wheel that it turns with. See form.ts. */
+  wheel?: { x: number; y: number; r: number };
   /** Its number in the labelled picture. */
   n?: number;
 }

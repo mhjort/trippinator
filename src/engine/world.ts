@@ -5,6 +5,7 @@ import { fillAt, filled, mirrored, smooth, taper, touched } from "./paint.ts";
 import { MOODS, MOST_PAGES, type Page, type Scene, TURN } from "./pages.ts";
 import { type Answer, type Outcome, type Problem, stepProblem, type Use } from "./problem.ts";
 import { type Leaving, type Lens, linkTo, look, stepGate, type Way } from "./gate.ts";
+import { carry, type Form, guessForm, PACE, shapeAs } from "./form.ts";
 import { hang, isRound, radius, stepBall } from "./physics.ts";
 import { LOOKS, RESTYLE, type Style } from "./styles.ts";
 import { addWish, type Place, settle, stepWishes, type Wish } from "./wishes.ts";
@@ -26,7 +27,9 @@ export type Input =
   | { type: "undo" }
   | { type: "redo" }
   /** `roll`: a round character is a ball. Older logs do not have it. */
-  | { type: "go"; roll?: boolean }
+  | { type: "go"; roll?: boolean; forms?: boolean }
+  /** What the drawing is: a car, a ship, a bird. */
+  | { type: "form"; form: Form }
   | { type: "physics"; on: boolean }
   /** From logs of the time when the page had buttons for it. Nobody steers the character now. */
   | { type: "act"; act: Act }
@@ -72,7 +75,7 @@ export const EMOTES = ["heart", "question", "surprise", "music", "sleep", "sweat
 export type Emote = (typeof EMOTES)[number];
 
 /** What the page, not the person, sends, plus what the agent sends. These do not count as being active. */
-const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch", "offer", "page", "problem", "answer", "wish_done", "style", "physics"];
+const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch", "offer", "page", "problem", "answer", "wish_done", "style", "physics", "form"];
 /** Seconds of silence after which the agent hears about it. After the last one it is left in peace. */
 const QUIET = [40, 120];
 
@@ -272,6 +275,8 @@ export class World {
   style: Style = "scribble";
   /** The character rolls on this page. */
   physics = false;
+  /** What kind of body the character has, on every page. Null: two legs, or hopping. */
+  form: Form | null = null;
   /** The style is changing: from which one, and since when. */
   restyle: { from: Style; since: number } | null = null;
   wishes: Wish[] = [];
@@ -324,7 +329,7 @@ export class World {
     return (this.on.has("float") ? 420 : 1500) * (this.wish("gravity") ?? 1);
   }
   headY() {
-    return this.G - this.hero!.h * this.hero!.k;
+    return this.G - this.hero!.h * this.hero!.k - (this.hero!.alt ?? 0);
   }
   sun() {
     const small = this.W < 560, R = small ? 22 : 32;
@@ -356,9 +361,13 @@ export class World {
       case "undo": return this.travel(this.past, this.future);
       case "redo": return this.travel(this.future, this.past);
       case "go":
+        if (this.mode !== "draw" || !this.strokes.length) return;
         this.go();
         if (i.roll && this.hero && isRound(this.hero)) this.physics = true;
+        else if (i.forms && this.hero) this.setForm(guessForm(this.hero));
+        this.born();
         return;
+      case "form": return this.setForm(i.form);
       case "physics": return this.setPhysics(i.on);
       case "act":
         if (this.mode === "live") this.hero!.act = i.act;
@@ -485,6 +494,13 @@ export class World {
   leave() {
     if (this.leaving) this.openPage(this.leaving.page);
   }
+  private setForm(form: Form | null) {
+    if (!this.hero || this.mode !== "live") return;
+    this.form = form;
+    this.setPhysics(false);
+    this.reshape();
+    Object.assign(this.hero, { bob: 0, tilt: 0 });
+  }
   private setPhysics(on: boolean) {
     if (this.mode !== "live" || on === this.physics) return;
     this.physics = on;
@@ -576,6 +592,14 @@ export class World {
       return;
     }
     this.leaving = null;
+    if (door && this.problem && !this.problem.solved) {
+      // Whoever has left through a door has left the problem behind, too.
+      const { prop, text } = this.problem;
+      this.problem.solved = prop.free = true;
+      if (prop.from) prop.from.problem = undefined;
+      this.answer = null;
+      this.onEvent({ type: "problem_solved", text, how: "door", thing: door.id });
+    }
     const backdrop = scene.backdrop.map((s) => ({ ...s, p: through(...s.p.map((q): Point => [q[0] * 10, q[1] * 10])).map((q): Point => [q[0] / 10, q[1] / 10]) }));
     const drawn: Scene = { ...scene, backdrop, since: this.T + (here || this.calm ? 0 : TURN / 2) };
     if (here) {
@@ -662,6 +686,10 @@ export class World {
     figure.forEach(({ n }, i) => this.rigFix[n] && (fix[i] = this.rigFix[n]));
     const h = birth(this, figure.map((f) => f.s), false, fix);
     h.ss.forEach((s, i) => (s.n = figure[i].n));
+    if (this.form) {
+      h.form = this.form;
+      shapeAs(this.form, h.ss);
+    }
     h.goal *= this.size * (this.scene?.hero.size ?? 1);
     return h;
   }
@@ -670,8 +698,8 @@ export class World {
   private reshape() {
     const h = this.hero;
     if (!h) return;
-    const { ss, w, h: height, B, legs, goal } = this.shaped();
-    Object.assign(h, { ss: [...ss, ...h.ss.filter((s) => s.hat)], w, h: height, B, legs, goal });
+    const { ss, w, h: height, B, legs, goal, form } = this.shaped();
+    Object.assign(h, { ss: [...ss, ...h.ss.filter((s) => s.hat)], w, h: height, B, legs, goal, ...((form || h.form) && { form }) });
   }
 
   private drawOn(strokes: (Stroke & { part: Part })[]) {
@@ -982,12 +1010,17 @@ export class World {
   }
 
   private go() {
-    if (this.mode !== "draw" || !this.strokes.length) return;
     this.wake();
     this.announce("It's alive", "Now draw something in its way, then lift your pen.");
+  }
+
+  private isBorn = false;
+  private born() {
+    if (!this.hero || this.isBorn) return;
+    this.isBorn = true;
     const limbs = { leg: 0, arm: 0, hair: 0 };
     for (const s of this.hero!.ss) if (!s.u) for (const e of s.seg) if (!e.ref) limbs[e.kind]++;
-    this.onEvent({ type: "character_born", strokes: this.strokes.filter((s) => !s.u).length, legs: limbs.leg, arms: limbs.arm, hair: limbs.hair, ...(this.hero && isRound(this.hero) && { round: true }) });
+    this.onEvent({ type: "character_born", strokes: this.strokes.filter((s) => !s.u).length, legs: limbs.leg, arms: limbs.arm, hair: limbs.hair, ...(this.hero && isRound(this.hero) && { round: true }), ...(this.form && { moves_as: this.form }) });
   }
 
   private wake() {
@@ -1025,7 +1058,8 @@ export class World {
     this.goal = null;
     this.wishes = [];
     this.style = "scribble";
-    this.physics = false;
+    this.physics = this.isBorn = false;
+    this.form = null;
     this.lens = this.leaving = null;
     this.restyle = null;
     this.problem = this.answer = null;
@@ -1330,7 +1364,9 @@ export class World {
     h.vy = -Math.min(v, Math.sqrt(this.gravity * this.H));
     h.jx = jx;
     h.spin = spin;
+    if (h.alt) h.y -= h.alt;
     h.bob = 0;
+    if (h.alt) h.alt = 0;
   }
 
   private stepHero(h: Hero, dt: number) {
@@ -1355,7 +1391,7 @@ export class World {
     if (h.roll) h.roll = undefined;
     const panic = h.act === "panic", dance = h.act === "dance", stand = h.act === "stand";
     h.t += dt * (panic ? 22 : dance ? 9 : stand ? 2.5 : 8.5);
-    const speed = (this.wish("speed") ?? 1) * (h === this.hero ? this.haste : 1) * (dance || stand ? 0 : 1) * (panic ? 330 : 95) * (0.6 + 0.4 * Math.min(1, (h.h * h.k) / 160));
+    const speed = (this.wish("speed") ?? 1) * (h === this.hero ? this.haste : 1) * (dance || stand ? 0 : 1) * (panic ? 330 : 95) * (0.6 + 0.4 * Math.min(1, (h.h * h.k) / 160)) * (h.form ? PACE[h.form] : 1);
     if (h.air) {
       h.vy += gravity * dt;
       h.y += h.vy * dt;
@@ -1364,12 +1400,25 @@ export class World {
       if (h.y >= G && h.vy > 0) Object.assign(h, { y: G, air: false, spin: 0, tilt: 0, sq: 0.22 });
     } else {
       h.y = G - (h === this.hero ? this.perch : 0);
-      h.x += h.face * speed * dt;
-      const s = Math.sin(h.t), hop = Math.abs(Math.sin(h.t * 0.6));
-      h.bob = h.legs ? Math.abs(s) * h.h * h.k * 0.035 : hop * h.h * h.k * 0.2;
-      if (!h.legs) h.sq = Math.max(h.sq, 0.16 * (1 - Math.min(1, hop * 3)));
+      let pace = speed;
+      if (h.form) {
+        // A car and a ship need a moment to get going, also after turning round.
+        if (h.ahead !== h.face) Object.assign(h, { ahead: h.face, v: 0 });
+        h.want = speed;
+        h.v = (h.v ?? 0) + (speed - (h.v ?? 0)) * Math.min(1, dt * (h.form === "ship" ? 1.6 : h.form === "car" ? 2.6 : 9));
+        pace = h.v;
+        h.way = (h.way ?? 0) + (pace * dt) / h.k;
+      }
+      h.x += h.face * pace * dt;
+      const bump = h.sq, s = Math.sin(h.t), hop = Math.abs(Math.sin(h.t * 0.6));
+      h.bob = h.legs && h.form !== "hopper" ? Math.abs(s) * h.h * h.k * 0.035 : hop * h.h * h.k * 0.2;
+      if (!h.legs || h.form === "hopper") h.sq = Math.max(h.sq, 0.16 * (1 - Math.min(1, hop * 3)));
       h.tilt = dance ? s * 0.2 : s * 0.035;
       if (stand) Object.assign(h, { bob: 0, sq: 0.012 + s * 0.012, tilt: s * 0.01 });
+      if (h.form && h.form !== "biped" && h.form !== "hopper") {
+        h.sq = bump;
+        carry(h, dt, { H: this.H, low: this.leaving?.phase === "enter" });
+      }
       if (speed && this.on.has("float") && this.T > this.hopAt) {
         this.hopAt = this.T + 3.2;
         this.leap(h, 330, speed * 1.1);
@@ -1386,10 +1435,11 @@ export class World {
   /** Jump over the thing ahead, or turn back when it is too tall. */
   private meetProps(h: Hero, half: number) {
     for (const o of this.props) {
-      if (o === this.leaving?.door || o.treasure || o.vy || o.y < this.G || o.free || o.follows || o === this.answer?.thing || (o === this.problem?.prop && !this.problem.solved)) continue;
+      if (o === this.leaving?.door || o.treasure || o.vy || o.y < this.G || o.free || o.follows || o === this.answer?.thing || (o === this.problem?.prop && !this.problem.solved && !this.leaving)) continue;
       const gap = (o.x - h.x) * h.face - o.w / 2 - half;
       if (gap >= 14 || gap <= -half || (o.x - h.x) * h.face <= 0) continue;
-      if (o.h > this.H * 0.38 && !this.answer) {
+      if (o.h + 12 < (h.alt ?? 0)) continue; // it flies over that
+      if (o.h > this.H * 0.38 && !this.answer && !this.leaving) {
         h.face *= -1;
         h.sq = 0.15;
         this.say("Nope", "That one's too tall, so it turned back.");

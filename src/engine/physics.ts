@@ -38,8 +38,8 @@ export function stepBall(w: World, h: Hero, dt: number) {
   Object.assign(h, { bob: 0, tilt: 0, spin: 0 });
   h.t += dt * 6;
 
-  // The problem holds even when it jumps out of a pit.
-  const solid = w.props.filter((o) => ((o.solid && w.T >= R.through) || o === w.problem?.prop) && !o.free && !o.held && !o.vy && Math.abs(o.x - h.x) < o.w / 2 + r + 30)
+  // The problem holds even when it jumps out of a pit, but not when there is a door to go to.
+  const solid = w.props.filter((o) => ((o.solid && w.T >= R.through) || (o === w.problem?.prop && !w.leaving)) && !o.free && !o.held && !o.vy && Math.abs(o.x - h.x) < o.w / 2 + r + 30)
     .flatMap((o) => walls(o, o === w.problem?.prop));
   let touching = false;
   const d = dt / PARTS;

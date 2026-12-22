@@ -45,8 +45,6 @@ Conditions: Claude Code 2.1.353, model setting `opusplan[1m]`, medium effort, on
 
 Start with `--model claude-sonnet-5-6`. The model is set at launch because a skill's own `model` setting covers only the turn that starts the skill, and every move is a new turn.
 
-Sonnet 5.6 needs the personal account here, which is what the `claude-personal` shell function selects. Plain `claude` goes through a company gateway that refused 5.6 with `403 Forbidden` and gave Sonnet 5.5 for `sonnet`. All measurements before this note used that route; `evals/run.sh` now uses `claude-personal` when it exists.
-
 ## 3. How the engine stays repeatable
 
 - `src/engine/` has no clock and no dice. The world moves in steps of 1/60 s, and random numbers come from a seed in the log. A test fails if `Math.random`, dates or timers appear there.
@@ -211,7 +209,7 @@ Nine styles: scribble, ink, watercolour, linocut, chalk, blueprint, comic, paper
 - **A style changes how things are drawn, never what was drawn.** It is applied in the renderer, so the log, old trips and the agents' ideas work unchanged. The agent's own look at the character is always in the plain style.
 - **It belongs to the page.** The book keeps all of them. A new page takes over the style of the one before.
 - A change sweeps over the page from left to right. With reduced motion it is immediate.
-- All nine run at 60 frames a second on the author's machine, on the road and on a page.
+- All nine run at 60 frames a second on the laptop it was built on, on the road and on a page.
 - The fonts are inside the page, which adds about 0.4 MB. All are free to share: [licences](../THIRD_PARTY_LICENSES.txt).
 
 ## 13. Physics, when the character is a ball
@@ -230,8 +228,19 @@ A round character without legs rolls (`src/engine/physics.ts`). The agent can al
 The page turn is one of four ways to a new page (`way` in `turn_page`, `src/engine/gate.ts`).
 
 - **Door.** The character walks into a thing that somebody drew, and the page opens inside it. The same door stands on the other side. If the road is long, the door comes to meet it, so it never takes more than about seven seconds.
+- **A door solves the problem.** With something in the way, going through the door is the answer, without a separate use first. The page and the solution are one step for the agent.
 - **Zoom in.** The person circles something with the magnifying glass, a tool that is there once the character lives. What was circled stays marked while the agent looks at it, and then turns out to hold a place.
 - **Zoom out.** The old page was a small detail of the new one. This is the agent's own surprise.
 - **One picture for all three.** The inner page is seen in a spot of the outer one, and the view dives into it. Leafing back runs it the other way round.
 - The magnifying glass is a tool of its own, and not a circle drawn with the pen: a drawn circle is a thing, and nobody should have to guess.
 - With reduced motion the page simply changes.
+
+## 15. What kind of body it is
+
+The drawing may be a person, an animal, a car, a ship, something that flies, a snake, a fish, something that hops, or a ball (`src/engine/form.ts`).
+
+- **The engine guesses at once, the agent knows better.** Wheels, four legs, a hull with a mast and one long wave can be seen in the shape. A bird or a plane cannot, so the agent sets it with `moves_as` after it has seen the drawing. It can change later: "it's a rocket" makes it one.
+- **Still nothing is redrawn.** Wheels turn with everything inside them, as far as the car has gone. Arms of a flyer are its wings. A ship brings its own water, also in the desert.
+- **The kind is about moving, not about the story.** A car gets problems, uses things and goes through doors like everybody else.
+- Flying is only drawn higher. For everything else the character is on the ground, except that it passes over low things without a jump.
+- Old logs have no kind, so they replay as before.

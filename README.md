@@ -30,7 +30,7 @@ Only Claude Code is supported for now.
 
 ## What it is
 
-**Status: milestone 4.** Draw someone, with a simple pen or with brush, fill and mirror, and bring them to life. The agent looks at your drawing, names them, and plays along: it talks, reacts, draws things of its own and remembers the story. Draw more, also on the character itself, or type to it on the page. Meanwhile its helpers invent surprises for your story, which you can take or refuse. The story is a book: the agent turns the page and draws a new place when the story moves on, you can turn and leaf back too, and in the end you can read, print or save it. Things get in the character's way, and what you draw or say is the answer. What you ask for hangs on the page as a balloon until it is there. Draw a door and your character goes in; circle something with the magnifying glass and there is a place inside it. Draw a ball and it rolls: your lines are its ramps. The art style follows the story. Everything is logged and can be replayed exactly. Some [sample sessions](docs/sessions.md).
+**Status: milestone 4.** Draw someone, with a simple pen or with brush, fill and mirror, and bring them to life. The agent looks at your drawing, names them, and plays along: it talks, reacts, draws things of its own and remembers the story. Draw more, also on the character itself, or type to it on the page. Meanwhile its helpers invent surprises for your story, which you can take or refuse. The story is a book: the agent turns the page and draws a new place when the story moves on, you can turn and leaf back too, and in the end you can read, print or save it. Things get in the character's way, and what you draw or say is the answer. What you ask for hangs on the page as a balloon until it is there. Draw a door and your character goes in; circle something with the magnifying glass and there is a place inside it. Draw a person, a dog, a car, a boat, a bird, a fish or a snake, and it moves like one. Draw a ball and it rolls: your lines are its ramps. The art style follows the story. Everything is logged and can be replayed exactly. Some [sample sessions](docs/sessions.md).
 
 ## Run it from the source
 
@@ -40,7 +40,7 @@ Only Claude Code is supported for now.
 claude --model sonnet --plugin-dir <path to this repository> --allowedTools 'mcp__plugin_trip_canvas__*'
 ```
 
-Then type `/trip:start`. On the author's machine, use `claude-personal` instead of `claude`.
+Then type `/trip:start`.
 
 Two other ways for moves to reach the agent exist for comparison: `/trip:start wait`, and `/trip:start channel` with `--dangerously-load-development-channels plugin:trip@inline`.
 

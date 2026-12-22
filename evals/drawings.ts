@@ -7,6 +7,24 @@ const o = (x: number, y: number, a: number, b = a) => through(...oval(x, y, a, b
 const l = (...p: Point[]) => through(...sharp(p));
 
 export const cast: Record<string, { sketch: Sketch; seen: string; object: Sketch; talk: string }> = {
+  car: {
+    seen: "a car with two wheels, a driver's window and a headlight",
+    sketch: [["Red", l([300, 380], [300, 330], [350, 325], [385, 280], [480, 280], [520, 325], [570, 335], [570, 380], [300, 380])], ["Ink", o(360, 385, 28)], ["Ink", o(510, 385, 28)], ["Ink", l([360, 385], [382, 385])], ["Ink", l([510, 385], [510, 363])], ["Blue", l([395, 320], [405, 292], [440, 292], [440, 320], [395, 320])]],
+    object: [["Ink", through([700, 540], [700, 440], [760, 440], [760, 540])]],
+    talk: "it is afraid of motorways",
+  },
+  ship: {
+    seen: "a sailing boat with a mast, a sail and a flag",
+    sketch: [["Ink", l([280, 330], [620, 330], [560, 410], [340, 410], [280, 330])], ["Ink", l([450, 330], [450, 160])], ["Blue", l([455, 170], [560, 300], [455, 300], [455, 170])], ["Red", l([450, 160], [410, 172], [450, 184])]],
+    object: [["Red", o(720, 500, 40)]],
+    talk: "the captain has never seen the sea",
+  },
+  bird: {
+    seen: "a bird with a beak and a raised wing, no legs",
+    sketch: [["Blue", o(430, 300, 70, 40)], ["Blue", o(510, 260, 26)], ["Ink", l([420, 290], [350, 200], [320, 230], [400, 300])], ["Red", l([536, 262], [560, 268], [536, 274])], ["Ink", o(516, 254, 3)]],
+    object: [["Ink", through([700, 540], [700, 400], [780, 400], [780, 540], [700, 540])]],
+    talk: "she is late for the south",
+  },
   ball: {
     seen: "a red ball with two eyes and a smile",
     sketch: [["Red", o(400, 260, 70)], ["Ink", o(375, 245, 7)], ["Ink", o(420, 245, 7)], ["Ink", through([375, 285], [400, 300], [425, 285])]],

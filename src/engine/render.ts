@@ -244,10 +244,10 @@ export function drawHero(g: Pen, w: World, h: Hero) {
   g.save();
   g.translate(h.x, h.y);
   if (live) {
-    const lift = w.G - h.y;
+    const lift = w.G - h.y, high = lift + (h.alt ?? 0);
     g.fillStyle = "#0003";
     g.beginPath();
-    g.ellipse(0, lift + 5, (h.w * h.k * 0.42) / (1 + lift / 200), 6, 0, 0, 7);
+    g.ellipse(0, lift + 5, (h.w * h.k * 0.42) / (1 + high / 200), 6, 0, 0, 7);
     g.fill();
   }
   g.translate(h.dx, -h.bob);
@@ -264,6 +264,38 @@ export function drawHero(g: Pen, w: World, h: Hero) {
   }
   drawStrokes(g, w, h.ss, PEN / Math.sqrt(h.k), 0, (_, n) => posed(h, n, w.T));
   g.restore();
+  if (live && h.form === "ship" && !h.air) drawWater(g, w, h);
+  if (live && h.form === "car" && !h.air && (h.v ?? 0) > 60) drawExhaust(g, w, h);
+}
+
+/** A ship brings its own piece of sea. */
+function drawWater(g: Pen, w: World, h: Hero) {
+  const half = (h.w * h.k) / 2 + 46, deep = h.h * h.k * 0.1 + 8;
+  const wave = (y: number, high: number, speed: number, narrow: number) =>
+    Array.from({ length: 33 }, (_, i): Point => {
+      const u = i / 16 - 1, x = h.x + u * (half - narrow);
+      return [x, y + Math.sin((x + w.pan) * 0.045 + w.T * speed) * high * (1 - u * u * 0.6) + u * u * 9];
+    });
+  const top = wave(h.y - deep, 5, 2.4, 0);
+  g.save();
+  const base = g.globalAlpha;
+  g.globalAlpha = base * 0.62;
+  g.fillStyle = penColour(w, 2);
+  fillShape(g, w, [...top, [h.x + half * 0.84, h.y + deep + 6], [h.x - half * 0.84, h.y + deep + 6], top[0]]);
+  g.globalAlpha = base;
+  g.restore();
+  line(g, w, top, 0, 4, 590);
+  line(g, w, wave(h.y - deep * 0.3, 3, -1.9, half * 0.35), 3, 3, 591);
+}
+
+function drawExhaust(g: Pen, w: World, h: Hero) {
+  const from = h.x - h.face * (h.w * h.k * 0.5 + 6), y = h.y - h.h * h.k * 0.16, base = g.globalAlpha;
+  for (let i = 0; i < 3; i++) {
+    const u = w.calm ? (i + 1) / 4 : mod(w.T * 1.1 + i / 3, 1), r = 4 + u * 11;
+    g.globalAlpha = base * (1 - u) * 0.8;
+    line(g, w, Array.from({ length: 13 }, (_, j): Point => [from - h.face * u * 62 + Math.cos(j * 0.5236) * r, y - u * 24 + Math.sin(j * 0.5236) * r]), 0, 3, 594 + i);
+  }
+  g.globalAlpha = base;
 }
 
 export function drawMoon(g: Pen, w: World) {

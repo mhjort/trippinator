@@ -22,6 +22,7 @@ export function summary(w: World) {
     character: h && {
       name: w.name || null,
       doing: h.act,
+      moves_as: w.physics ? "ball" : (w.form ?? (h.legs ? "biped" : "hopper")),
       strokes: parts(w).map(({ s, n, part }) => `${n}:${s.u ? "colour" : part}`).join(" "),
     },
     goal: w.goal,

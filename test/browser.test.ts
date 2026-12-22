@@ -81,6 +81,8 @@ test("draw, come alive, hear the agent, lose the connection, and replay it all",
     assert.match(await call("offer_proposal", { id: "p1" }), /^offered; 0 more/);
     await page.getByRole("button", { name: "Do it" }).waitFor({ timeout: 20_000 });
     await shot("4-ghost");
+    const under = await page.locator("aside").evaluate((e) => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.left + 8, r.top + 8)?.tagName; });
+    assert.equal(under, "CANVAS", "one can draw through the card");
     await page.getByRole("button", { name: "Do it" }).click();
     assert.match(await call("wait_for_move"), /kind=proposal_accepted proposal="p1" pitch="A moth has moved in"/);
 

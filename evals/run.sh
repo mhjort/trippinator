@@ -6,8 +6,8 @@
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd); mkdir -p "$1"; out=$(cd "$1" && pwd); shift
 [ $# -gt 0 ] || set -- cat robot octopus snowman longNeck
-# claude-personal is a shell function on the author's machine; others get plain claude.
-claude=${TRIP_CLAUDE:-$(zsh -ic 'whence claude-personal >/dev/null && echo claude-personal || echo claude' 2>/dev/null | tail -1)}
+# TRIP_CLAUDE is another command to start Claude Code with. It may be a function in your .zshrc.
+claude=${TRIP_CLAUDE:-claude}
 socket="trip-eval-$$"
 trap 'tmux -L $socket kill-server 2>/dev/null' EXIT
 one() {

@@ -137,3 +137,36 @@ test("zooming in and out: each way back is the same way the other way round, and
   assert.equal(fingerprint(entries).hash, fingerprint(entries).hash);
   assert.deepEqual([...WAYS], ["turn", "door", "zoom_in", "zoom_out"]);
 });
+
+test("going through a door solves the problem, whatever stands in between", () => {
+  const guard = (size: number): Input => ({ type: "problem", text: "The guard", line: "A guard.", size, tries: ["No.", "Still no."], strokes: [{ c: 1, f: true, p: [[20, 100], [20, 0], [80, 0], [80, 100], [20, 100]] }] });
+  for (const o of [{}, { page: true }, { W: 390, page: true }, { figure: ball, page: true }, { figure: ball }, { calm: true }]) for (const size of [120, 300]) {
+    const { w, events, until, put } = trip(o), n = w.at;
+    put(guard(size));
+    until(() => w.problem!.tried > 0, 12);
+    const { problem } = w, name = `${Object.keys(o)} ${size}`;
+    // The door is on the other side of the guard.
+    const door = w.props[0];
+    door.x = problem!.prop.x + Math.sign(problem!.prop.x - w.hero!.x) * 90;
+    put(page({ way: "door", thing: door.id }));
+    assert(until(() => w.at === n + 1, 12) < 8, name);
+    assert(problem!.solved && w.problem === null, name);
+    const solved = events.filter((e) => e.type === "problem_solved");
+    assert.deepEqual(solved, [{ type: "problem_solved", text: "The guard", how: "door", thing: door.id }]);
+    until(() => false, 2);
+    put({ type: "leaf", to: n });
+    until(() => false, 6);
+    assert(w.problem!.solved && events.filter((e) => e.type === "problem_solved").length === 1, "it stays solved");
+  }
+  // Leafing away on the way to the door leaves the problem where it is.
+  const { w, until, put } = trip({ page: true });
+  put(guard(200));
+  until(() => w.problem!.tried > 0, 12);
+  put(page({ way: "door", thing: w.props[0].id }));
+  until(() => false, 0.2);
+  put({ type: "leaf", to: 0 }, { type: "leaf", to: 1 });
+  assert.equal(w.problem!.solved, false);
+  const { tried } = w.problem!;
+  until(() => w.problem!.tried > tried, 15);
+  assert(w.problem!.tried > tried, "and it goes on trying");
+});

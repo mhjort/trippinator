@@ -1,3 +1,4 @@
+import { bent, type Form, holds } from "./form.ts";
 import type { Point, Stroke } from "./geometry.ts";
 import { type Limb, rig, type Rig, type RigFix } from "./rig.ts";
 
@@ -26,6 +27,14 @@ export interface Hero extends Rig {
   spin: number;
   /** It is a ball: angle, turning speed and speed, and what keeps it from getting stuck. See physics.ts. */
   roll?: { a: number; v: number; vx: number; since: number; x: number; y: number; stuck: number; through: number };
+  /** What kind of body it is. Unset: two legs, or hopping without any. See form.ts. */
+  form?: Form;
+  /** How far it has gone, how fast it is and wants to be, and how high it flies. */
+  way?: number;
+  v?: number;
+  want?: number;
+  ahead?: number;
+  alt?: number;
   /** Running off the page. */
   gone?: boolean;
 }
@@ -62,6 +71,8 @@ export function potato(x: number, y: number): Stroke[] {
 
 /** Angle of a limb. */
 function pose(e: Limb, h: Hero) {
+  const own = holds(h, e.kind, e.side, e.ph);
+  if (own !== null) return own;
   const s = Math.sin(h.t + e.ph), m = h.air ? "air" : h.act;
   if (m === "stand" && e.kind !== "hair") return e.kind === "leg" ? 0 : s * 0.06;
   if (e.kind === "leg") return m === "air" ? (e.ph ? -0.5 : 0.5) : m === "dance" ? s * 0.3 : s * (m === "panic" ? 0.75 : 0.45);
@@ -77,11 +88,12 @@ function pose(e: Limb, h: Hero) {
 /** The points of stroke n where they are now, with the limbs in motion. */
 export function posed(h: Hero, n: number, T: number): Point[] {
   const s = h.ss[n], live = h.state === "live";
-  if (!s.seg.length) return s.p;
-  return s.p.map((q, i): Point => {
+  if (!s.seg.length) return live && h.form ? bent(h, s, s.p) : s.p;
+  const swung = s.p.map((q, i): Point => {
     const e = s.seg.find((e) => i <= e.to) || s.seg[0];
     const r = live ? pose(e, h) : h.twitch * Math.sin(T * 40 + n);
     const c = Math.cos(r), d = Math.sin(r), x = q[0] - e.x, y = q[1] - e.y;
     return [e.x + x * c - y * d, e.y + x * d + y * c];
   });
+  return live && h.form ? bent(h, s, swung) : swung;
 }
