@@ -1,4 +1,4 @@
-# trippinator
+# <img src="docs/trippinator-logo.png" alt="trippinator" width="480">
 
 *Hallucinate responsibly.* A Claude Code plugin for playing with an agent instead of assigning it work. See [PLAN.md](PLAN.md) and [docs/decisions.md](docs/decisions.md).
 
