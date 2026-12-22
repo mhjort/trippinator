@@ -15,7 +15,7 @@ canvas[data-tool=eraser] { cursor: grab; }
 canvas[data-tool=eraser]:active { cursor: grabbing; }
 .axis { position: absolute; inset: 150px auto 76px 50%; border-left: 2.5px dashed var(--ink); opacity: .35; pointer-events: none; }
 
-header { position: absolute; inset: 18px clamp(12px, 11vw, 120px) auto; pointer-events: none; text-align: center; }
+header { position: absolute; inset: 18px clamp(12px, 11vw, 120px) auto; pointer-events: none; text-align: center; /* paper around the letters on drawn pages */ paint-order: stroke fill; stroke-linejoin: round; }
 h1 { font-size: clamp(32px, 6vw, 52px); line-height: 1.05; margin: 0; font-weight: 400; text-wrap: balance; }
 h1.agent { font-size: clamp(28px, 4.6vw, 42px); }
 p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 6px auto 0; max-width: 46ch; font-size: 19px; }
@@ -101,3 +101,22 @@ aside.settled { border-style: solid; }
 aside div { display: flex; gap: 8px; justify-content: center; margin-top: 7px; }
 
 @media (prefers-reduced-motion: reduce) { button { transform: none !important; } }
+
+/* The film. */
+.cinema { width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #0b0a09; color: #fff2cf; overflow-y: auto; }
+.cinema[open] { display: grid; place-items: center; }
+.cinema canvas { position: static; width: min(100vw, 177.78vh); height: auto; cursor: default; }
+.cinema section { padding: 28px 20px; text-align: center; width: min(760px, 100%); }
+.cinema h1 { margin-bottom: 18px; }
+.cinema button { color: #1b1916; background: #fffaf0; border-color: #fff2cf; }
+.cinema button.strong { color: #1b1916; background: #ffd02e; }
+.cinema .skip { position: absolute; right: 18px; bottom: 14px; opacity: 0; }
+.cinema:hover .skip, .cinema .skip:focus-visible { opacity: .75; }
+.cinema ol { list-style: none; margin: 20px 0; padding: 0; text-align: left; }
+.cinema li { display: flex; gap: 8px; align-items: center; padding: 10px 0; border-top: 1px solid #fff2cf33; }
+.cinema li div { flex: 1; }
+.cinema li span { display: block; opacity: .75; }
+.cinema li.out div { opacity: .4; text-decoration: line-through; }
+.cinema form { display: flex; gap: 8px; margin-top: 8px; }
+.cinema input { flex: 1; font: inherit; padding: 6px 12px; border: 2px solid #fff2cf; border-radius: 12px; background: #1b1916; color: inherit; }
+.cinema menu { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; padding: 0; margin: 0; }

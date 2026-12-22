@@ -147,7 +147,7 @@ The local server must bind to `127.0.0.1`, require a random token per session, a
 
 ## The documentary
 
-`/trip:film` turns the log into a 45 to 90 second film with Remotion.
+`/trip:film` turns the log into a 45 to 90 second film. The canvas page plays and saves it (see decision 21; the first plan was Remotion).
 
 1. **Treatment.** A subagent reads the log and director's notes, then writes `treatment.md`: tone, evidence, narrator, arc and five or six moments. It must quote real events as evidence for the tone, sketch three different tones, drop the most obvious one and pick from the other two.
 2. **Tone stays secret.** The human finds out when the film starts.
@@ -159,8 +159,6 @@ The tone decides the narrator, pacing, typography, colour and music, not only th
 **Technical rule from day one:** all animation is a function of time and a seed. No `Math.random()` or wall-clock time in drawing code. The film can then replay the log with the same renderer as the canvas. The prototype breaks this rule in the thunder code, so fix it during the port.
 
 First version: on-screen text instead of a recorded voice. Voice comes later.
-
-**License:** Remotion is free for individuals and for companies of up to three people. Larger companies need a paid license. Say so in the README, and install Remotion only on the first `/trip:film`, into `${CLAUDE_PLUGIN_DATA}`.
 
 ## Repo layout
 
@@ -182,7 +180,7 @@ trippinator/
 │   ├── server/               # MCP, web server, log, proposal queue
 │   ├── canvas/               # drawing page
 │   ├── engine/               # rig, world, renderer; shared with the film
-│   └── film/                 # Remotion project
+│   └── film/                 # scenes, camera, music, video file
 ├── dist/                     # built files, committed so installing needs no build
 ├── prototype/index.html
 ├── evals/
@@ -247,7 +245,7 @@ README with a demo film, install steps, token cost of a typical session, and a c
 | The agent becomes polite and bland | Improv evals; the refusal log as taste feedback |
 | Proposals feel like a menu | One at a time, with quiet gaps |
 | Token cost | Two or three ready at most; a cheaper model for proposers; show usage at the end |
-| Film rendering is slow or hard to install | Install on demand; the canvas replay is the fallback |
+| Film rendering is slow or hard to install | The canvas page renders it itself |
 
 ## Not in the first version
 

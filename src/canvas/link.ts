@@ -1,10 +1,14 @@
 import type { View } from "../engine/picture.ts";
 import type { Entry } from "../engine/session.ts";
 import type { Input } from "../engine/world.ts";
+import type { Premiere } from "./Cinema.tsx";
 
 /** What the agent can ask of the page. */
 export interface Requests {
   do(input: Input): void;
+  /** A film to show, or only to look at: one picture of every scene. */
+  film(premiere: Premiere): void;
+  sheet(premiere: Premiere): Promise<string>;
   look(want: { view: View } | { tapes: [string, ...unknown[]][][]; size: [number, number] }): Promise<{ png: string; summary: unknown }>;
 }
 
@@ -33,6 +37,11 @@ export class Link {
     this.sent = this.waiting.length;
   }
 
+  /** Something about the film. It is not a part of the story, so it is not in the log. */
+  tell(film: object) {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "film", ...film }));
+  }
+
   private connect() {
     const socket = (this.socket = new WebSocket(`ws://${location.host}/live${location.search}`));
     socket.onopen = () => {
@@ -42,6 +51,11 @@ export class Link {
     socket.onmessage = async ({ data }) => {
       const message = JSON.parse(data);
       if (message.type === "do") for (const input of message.inputs) this.requests.do(input);
+      if (message.type === "film") this.requests.film(message);
+      if (message.type === "sheet") {
+        const png = await this.requests.sheet(message).catch((e) => (console.error(e), ""));
+        socket.send(JSON.stringify({ type: "picture", id: message.id, png, summary: null }));
+      }
       if (message.type === "look")
         socket.send(JSON.stringify({ type: "picture", id: message.id, ...(await this.requests.look(message)) }));
       if (message.type === "ack") {

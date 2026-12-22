@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { COLOURS } from "../engine/render.ts";
+import { Cinema } from "./Cinema.tsx";
 import type { Tool, Trip } from "./trip.ts";
 
 const PENS = ["Ink", "Red", "Blue", "White", "Gold", "Green", "Brown", "Pink"];
@@ -179,7 +180,8 @@ export function App({ trip }: { trip: Trip }) {
   const view = useSyncExternalStore(trip.subscribe, trip.snapshot);
   const { mode, caption, tip } = view;
   const [tool, setTool] = useState<Tool>({ kind: "pen", colour: 0, size: 1, smooth: false, mirror: false });
-  const [open, setOpen] = useState(roomy), [more, setMore] = useState(false), [book, setBook] = useState<Leaves | null>(null), [others, setOthers] = useState<Others | null>(null);
+  const [open, setOpen] = useState(roomy), [more, setMore] = useState(false), [book, setBook] = useState<Leaves | null>(null), [others, setOthers] = useState<Others | null>(null), [asked, setAsked] = useState(false);
+  useEffect(() => { if (view.premiere) setAsked(false); }, [view.premiere]);
   const canvas = useRef<HTMLCanvasElement>(null), held = useRef(tool);
   held.current = tool;
   /** Picking a colour while erasing means that you want to draw again. */
@@ -233,7 +235,7 @@ export function App({ trip }: { trip: Trip }) {
     <main className={view.drawing ? "busy" : undefined}>
       <canvas ref={canvas} aria-label="Drawing area" data-tool={tool.kind} onPointerDown={() => setMore(false)} />
       {tool.mirror && mode === "draw" && <div className="axis" />}
-      <header aria-live="polite" style={{ fontFamily: `"${view.font[0]}", "Patrick Hand", cursive`, zoom: view.font[1] }}>
+      <header aria-live="polite" style={{ fontFamily: `"${view.font[0]}", "Patrick Hand", cursive`, zoom: view.font[1], ...(view.halo && { WebkitTextStroke: `11px ${view.halo}` }) }}>
         <h1 className={caption.agent ? "agent" : undefined}>{caption.title}</h1>
         <p>{caption.sub}</p>
       </header>
@@ -263,6 +265,7 @@ export function App({ trip }: { trip: Trip }) {
           </button>
         </>
       )}
+      {trip.premiere && <Cinema premiere={trip.premiere} sandbox={trip.sandbox} onVerdict={trip.tellAboutFilm} onClose={trip.leaveCinema} />}
       {others && <Versions all={others} onPick={trip.openVersion} onClose={() => setOthers(null)} />}
       {book && <Book name={view.name} pages={book} onClose={() => setBook(null)} />}
       <nav>
@@ -276,6 +279,7 @@ export function App({ trip }: { trip: Trip }) {
               <div role="group" aria-label="More">
                 {mode === "live" && <button onClick={pick(async () => setBook(await trip.book()))}>Read the book</button>}
                 {view.versions > 0 && mode === "live" && <button onClick={pick(async () => setOthers(await trip.versions()))}>What else happened ({view.versions})</button>}
+                {mode === "live" && trip.hasAgent && !asked && <button onClick={pick(() => (setAsked(true), trip.tellAboutFilm({ what: "wanted" })))}>Make a film of it</button>}
                 {mode === "live" && <button onClick={pick(() => trip.input({ type: "origin" }))}>Watch its origin</button>}
                 <hr />
                 <button onClick={pick(() => trip.input({ type: "fresh" }))}>Start over</button>

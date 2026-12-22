@@ -1,11 +1,13 @@
 import type { Point } from "../engine/geometry.ts";
 import { drawPicture, pictureSize, summary, type View } from "../engine/picture.ts";
-import { drawPage, drawStrokes, drawWorld } from "../engine/render.ts";
+import { drawPage, drawStrokes, drawWorld, palette } from "../engine/render.ts";
 import { between } from "../engine/gate.ts";
 import { LOOKS } from "../engine/styles.ts";
 import { path, replay, Session, STEP } from "../engine/session.ts";
 import type { Sandbox } from "../engine/script.ts";
 import type { Input, World } from "../engine/world.ts";
+import { sheet } from "../film/shoot.ts";
+import type { Premiere, Verdict } from "./Cinema.tsx";
 import { Link } from "./link.ts";
 import { rumble, rustle } from "./sound.ts";
 
@@ -38,7 +40,19 @@ interface Mark { at: number; what: string; kind: Input["type"] }
 /** Runs the world on this page: clock, canvas, pen and connection. React only shows `view`. */
 export class Trip {
   readonly session: Session;
-  private link = new Link({ do: (input) => this.input(input, "agent"), look: (want) => ("view" in want ? this.picture(want.view) : this.paint(want.tapes, want.size)) });
+  private link = new Link({ do: (input) => this.input(input, "agent"), look: (want) => ("view" in want ? this.picture(want.view) : this.paint(want.tapes, want.size)),
+    film: (premiere) => { this.premiere = premiere; this.refresh(); },
+    sheet: async ({ film, entries }) => {
+      const across = 3, wide = 512, rows = Math.ceil(film.scenes.length / across);
+      await document.fonts.ready;
+      return toPng([across * wide, Math.round((rows * wide * 9) / 16)], (g) => sheet(g, film, entries, this.sandbox, across, wide));
+    },
+  });
+  /** The film that is shown. The story waits meanwhile. */
+  premiere: Premiere | null = null;
+  leaveCinema = () => { this.premiere = null; this.refresh(); };
+  tellAboutFilm = (verdict: Verdict | { what: "wanted" }) => this.link.tell(verdict);
+  readonly hasAgent = Link.hasServer();
   private listeners = new Set<() => void>();
   private view!: ReturnType<Trip["look"]>;
   private viewKey = "";
@@ -53,7 +67,7 @@ export class Trip {
   private tips: number[] = [];
   /** What happened since, on its way back. */
   private film: { frames: OffscreenCanvas[]; since: number; long: number } | null = null;
-  private sandbox: Sandbox;
+  readonly sandbox: Sandbox;
 
   constructor(sandbox: Sandbox) {
     this.sandbox = sandbox;
@@ -237,7 +251,7 @@ export class Trip {
   private look() {
     const w = this.session.world;
     return {
-      mode: w.mode, caption: w.caption, tip: w.tip, dark: w.dark,
+      premiere: this.premiere?.film.title ?? null, mode: w.mode, caption: w.caption, tip: w.tip, dark: w.dark, halo: w.scene ? palette(w).paper : null,
       drawing: !!w.current, empty: !w.strokes.length,
       canUndo: (w.mode === "draw" && w.canUndo) || this.marks.length > 0, canRedo: (w.mode === "draw" && w.canRedo) || this.left.length > 0,
       last: w.mode === "draw" && w.canUndo ? null : (this.marks.at(-1)?.what ?? null),
@@ -380,12 +394,12 @@ export class Trip {
       last = now;
       // On a 60 Hz screen, take exactly one step per frame instead of now and then none or two.
       if (Math.abs(dt - STEP) < 0.003) dt = STEP;
-      if (this.paused(now)) dt = owed = 0;
+      if (this.premiere || this.paused(now)) dt = owed = 0;
       for (owed += dt; owed >= STEP - 1e-9; owed -= STEP) {
         this.session.step();
         if (this.session.tick % 300 === 0) this.session.mark();
       }
-      drawWorld(pen, world);
+      if (!this.premiere) drawWorld(pen, world);
       if (loop.length > 1) drawStrokes(pen, world, [{ c: 0, p: loop }], 4);
       this.refresh();
       this.link.send();

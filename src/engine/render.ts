@@ -659,6 +659,20 @@ function drawScene(g: Pen, w: World, scene: Scene) {
   g.restore();
 }
 
+/** The pencil of a person, for videos. */
+export function drawPencil(g: Pen, w: World, [x, y]: Point, c: number) {
+  const at = (a: number, b: number): Point => [x + a, y + b];
+  g.fillStyle = "#fffaf0";
+  g.beginPath();
+  for (const p of [at(2, -2), at(5, -18), at(38, -66), at(54, -55), at(20, -7)]) g.lineTo(...p);
+  g.fill();
+  drawStrokes(g, w, [{ c: 0, p: [at(1, -1), at(5, -18), at(38, -66), at(54, -55), at(20, -7), at(1, -1)] }, { c: 0, p: [at(5, -18), at(20, -7)] }], 3);
+  g.fillStyle = c ? COLOURS[c] : "#1b1916";
+  g.beginPath();
+  g.arc(x + 2, y - 2, 3.5, 0, 7);
+  g.fill();
+}
+
 export function drawWorld(g: Pen, w: World) {
   if (!w.turn) {
     drawPage(g, w);

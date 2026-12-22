@@ -32,6 +32,8 @@ If a step fails, show me the error and say what you would do about it. Do not wo
 
 Next time, `/trip:start` is all you need, in any folder. Trips are saved in `.trip` in the folder where you start. It works well on Sonnet, which is fast: `/model sonnet`.
 
+When the story has gone far enough, choose **Make a film of it** in the menu, or type `/trip:film`. You get a documentary of about a minute about how your world came to be. In what tone, you find out when it starts. You can cut it, add a line of your own, and save it as a video.
+
 To update: `claude plugin marketplace update trippinator` and `claude plugin update trip@trippinator`. To remove it: `claude plugin uninstall trip@trippinator`.
 
 Only Claude Code is supported for now.

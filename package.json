@@ -13,6 +13,7 @@
     "dev": "vite",
     "replay": "node scripts/replay.ts",
     "record": "node scripts/record.ts",
+    "film": "node scripts/film.ts",
     "licences": "node scripts/licences.mjs"
   },
   "dependencies": {
@@ -26,6 +27,7 @@
     "@fontsource/tilt-neon": "^5.3.1",
     "@jitl/quickjs-singlefile-mjs-release-sync": "^0.32.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "mediabunny": "^1.66.8",
     "quickjs-emscripten-core": "^0.32.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

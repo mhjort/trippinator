@@ -7,7 +7,7 @@ const common = { bundle: true, write: false, metafile: true, logLevel: "error", 
 const server = await build({ ...common, entryPoints: ["src/server/main.ts", "src/server/monitor.ts"], platform: "node", format: "cjs", loader: { ".html": "text" }, logOverride: { "empty-import-meta": "silent" } });
 const page = await build({ ...common, entryPoints: ["src/canvas/main.tsx"], format: "esm", external: ["module"], loader: { ".woff2": "empty", ".woff": "empty" } });
 const folders = new Set(
-  [server, page].flatMap((b) => Object.keys(b.metafile.inputs)).flatMap((f) => /^.*node_modules\/(?:@[^/]+\/)?[^/]+/.exec(f)?.[0] ?? []),
+  [server, page].flatMap((b) => Object.keys(b.metafile.inputs)).filter((f) => !f.startsWith("(disabled)")).flatMap((f) => /^.*node_modules\/(?:@[^/]+\/)?[^/]+/.exec(f)?.[0] ?? []),
 );
 const missing = [];
 const parts = [...folders].sort().map((folder) => {

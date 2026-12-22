@@ -92,7 +92,10 @@ const stories: Record<string, { figure: Sketch; steps: Step[] }> = {
   },
 };
 
-const [dir, who] = process.argv.slice(2), { address, sessionDir } = JSON.parse(readFileSync(join(dir, ".trip/current.json"), "utf8")), story = stories[who];
+/** With `film`, the first idea is refused, and at the end the film is made, played and saved. */
+const [dir, who, mode] = process.argv.slice(2), filming = mode === "film";
+let refused = false;
+const { address, sessionDir } = JSON.parse(readFileSync(join(dir, ".trip/current.json"), "utf8")), story = stories[who];
 const log = () => readFileSync(join(sessionDir, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 const browser = await chromium.launch({ channel: "chrome" }), page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 page.on("pageerror", (e) => console.log("page error", e.message));
@@ -111,6 +114,10 @@ const draw = (s: Sketch, alive: boolean) => page.evaluate(({ s, alive }) => {
   for (const [c, at] of s.fills ?? []) input({ type: "fill", c, at });
 }, { s, alive });
 const say = async (text: string) => { await page.getByRole("textbox").fill(text); await page.keyboard.press("Enter"); };
+async function answerIdea() {
+  const no = filming && !refused;
+  await page.getByRole("button", { name: no ? "No" : "Do it", exact: true }).click({ timeout: 800 }).then(() => (refused ||= no)).catch(() => {});
+}
 /** Until the agent has answered, everything has come to rest, and there was time to read it. */
 async function settle(since: number, least = 5000, most = 38_000) {
   const start = Date.now();
@@ -118,7 +125,7 @@ async function settle(since: number, least = 5000, most = 38_000) {
   while (Date.now() < start + most) {
     await page.waitForTimeout(200);
     const all = log(), last = all.findLast((e) => e.kind === "say" || (e.kind === "input" && e.author === "agent")), w = await world();
-    if (w.tip && !yes) { yes = true; await page.waitForTimeout(2200); await page.getByRole("button", { name: "Do it" }).click({ timeout: 800 }).catch(() => {}); }
+    if (w.tip && !yes) { yes = true; await page.waitForTimeout(2200); await answerIdea(); }
     if (w.busy || !last || last.at < since || Date.now() - last.at < 4200) quiet = Date.now();
     if (Date.now() - quiet > 800 && Date.now() - start > least) return;
   }
@@ -155,6 +162,23 @@ for (const step of story.steps) {
 await page.waitForTimeout(3500);
 await page.evaluate(() => { const { session, link } = (window as any).trip; session.mark(); link.send(); });
 await page.waitForTimeout(500);
+if (filming) {
+  for (const end = Date.now() + 45_000; !refused && Date.now() < end; await page.waitForTimeout(400)) if ((await world()).tip) (await page.waitForTimeout(1500), await answerIdea());
+  const start = Date.now(), since = () => `${Math.round((Date.now() - start) / 1000)} s`;
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("button", { name: "Make a film of it" }).click();
+  await page.getByRole("button", { name: "Play it" }).click({ timeout: 420_000 });
+  console.log(`${who}: idea refused: ${refused}; the film was ready after ${since()}`);
+  await page.waitForTimeout(3000);
+  await page.screenshot({ path: join(dir, "cinema.png") });
+  await page.getByRole("button", { name: "Skip" }).click({ force: true });
+  await page.screenshot({ path: join(dir, "rough-cut.png") });
+  const file = page.waitForEvent("download", { timeout: 200_000 });
+  await page.getByRole("button", { name: "Save the film" }).click();
+  await (await file).saveAs(join(dir, "film.mp4"));
+  await page.waitForTimeout(8000);
+  await page.getByRole("button", { name: "Back to the story" }).click();
+}
 await browser.close();
 const start = log().find((e) => e.kind === "move")?.at;
 console.log(`# ${who}  ${join(sessionDir, "events.jsonl")}`);

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -21,6 +21,8 @@ import { WAYS } from "../engine/gate.ts";
 import { PLACES } from "../engine/wishes.ts";
 import type { Proposal, Sandbox } from "../engine/script.ts";
 import { type Entry as LogEntry, path } from "../engine/session.ts";
+import { check, type Film, FILM_LOOKS, filmLength, KINDS as FILM_KINDS, LOOK_NOTES } from "../film/film.ts";
+import { longest, material } from "../film/material.ts";
 import { createSandbox } from "../sandbox/index.ts";
 import { Proposals } from "./proposals.ts";
 import { rehearse, type Tape } from "./rehearse.ts";
@@ -86,7 +88,8 @@ async function passOn({ type, id: proposal, ...detail }: WorldEvent) {
 
 const Entry = z.looseObject({ run: z.string(), n: z.number().int(), tick: z.number().int(), kind: z.enum(["start", "input", "event", "tick", "rewind"]) });
 const Picture = z.object({ type: z.literal("picture"), id: z.number(), png: z.string(), summary: z.unknown() });
-const FromPage = z.discriminatedUnion("type", [z.object({ type: z.literal("log"), entries: z.array(Entry) }), Picture]);
+const AboutFilm = z.object({ type: z.literal("film"), what: z.enum(["wanted", "seen", "saved"]), cut: z.number().int().optional(), line: z.string().max(200).optional() });
+const FromPage = z.discriminatedUnion("type", [AboutFilm, z.object({ type: z.literal("log"), entries: z.array(Entry) }), Picture]);
 
 const live = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
 /** The log of the page in front, for rehearsals: only the version that is told now. All of it is in `versions`. */
@@ -127,13 +130,13 @@ function doOnPage(...inputs: Input[]) {
   openPage().send(JSON.stringify({ type: "do", inputs }));
 }
 
-function takePicture(want: { view: View } | { tapes: Tape[]; size: [number, number] }) {
+function takePicture(want: { view: View } | { tapes: Tape[]; size: [number, number] } | { type: "sheet"; film: Film; entries: LogEntry[] }, patience = 5000) {
   const id = nextPicture++, from = openPage();
   return new Promise<z.infer<typeof Picture>>((resolve, reject) => {
     const timer = setTimeout(() => {
       wanted.delete(id);
       reject(new Error("The page did not answer."));
-    }, 5000);
+    }, patience);
     wanted.set(id, (picture) => {
       clearTimeout(timer);
       wanted.delete(id);
@@ -152,6 +155,11 @@ live.on("connection", (socket: WebSocket) => {
       message = FromPage.parse(JSON.parse(String(data)));
     } catch {
       return socket.close(1008, "not a log");
+    }
+    if (message.type === "film") {
+      const { what, cut, line } = message, move: Move = { id: nextMove++, kind: `film_${what}`, detail: { ...(cut && { scenes_cut: cut }), ...(line && { line }) } };
+      sentAt.set(move.id, record({ kind: "move", author: "human", move, transport: link.transport }));
+      return void (await link.notifyAgent(move));
     }
     if (message.type === "picture") return wanted.get(message.id)?.(message);
     if (message.entries.some((e) => e.kind === "input" && e.author === "human")) front = socket;
@@ -654,6 +662,101 @@ mcp.registerTool(
     doOnPage({ type: "offer", proposal: { id, pitch: p.pitch, anchor: p.anchor, code: p.code }, asked }, ...fulfil(wish));
     proposals.mark(p, asked ? "accepted" : "offered");
     return text(`${asked ? "switched on" : "offered"}; ${proposals.waiting().length} more waiting`);
+  },
+);
+
+// ---- the film
+
+/** What the film is made of, as it was when its author looked at it, and the last film that was good. */
+let reels: LogEntry[] = [], film: { film: Film; entries: LogEntry[]; dir: string } | null = null, reelsDir = sessionDir;
+const isBorn = (e: { kind?: unknown; event?: unknown }) => e.kind === "event" && (e.event as WorldEvent).type === "character_born";
+
+/** This session, or the newest one in this project in which somebody was born. */
+function findReels() {
+  if (versions.some(isBorn)) return { dir: sessionDir, lines: readLog(sessionDir), entries: [...versions] };
+  const root = join(projectDir, ".trip"), folders = existsSync(root) ? readdirSync(root).filter((f) => existsSync(join(root, f, "events.jsonl"))).sort().reverse() : [];
+  for (const f of folders) {
+    const lines = readLog(join(root, f)), entries = longest(lines);
+    if (entries.some(isBorn)) return { dir: join(root, f), lines, entries };
+  }
+  throw new Error("There is no story yet. Draw someone first.");
+}
+const readLog = (dir: string) => readFileSync(join(dir, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+
+mcp.registerTool(
+  "film_material",
+  {
+    _meta,
+    description: "For the documentarian: everything that happened in the session, as numbered moments. If nobody was born in this session, it takes the newest stored one.",
+    inputSchema: z.strictObject({}),
+  },
+  async () => {
+    const found = findReels();
+    [reels, reelsDir] = [found.entries, found.dir];
+    return text(material(reels, found.lines));
+  },
+);
+
+const spoken = z.string().min(2).max(110);
+mcp.registerTool(
+  "submit_film",
+  {
+    _meta,
+    description: "For the documentarian: hand in the whole film. Returns what is wrong with it, or one picture from the middle of every scene. A later one replaces it.",
+    inputSchema: z.strictObject({
+      treatment: z.string().min(200).max(6000).describe("Your treatment, in markdown: three tones with real moments as evidence, which one you dropped, which one you chose and why, the narrator, the arc."),
+      title: z.string().min(2).max(50),
+      tone: z.string().min(3).max(120).describe("The tone in one sentence."),
+      look: z.enum(FILM_LOOKS).describe(FILM_LOOKS.map((l) => `${l}: ${LOOK_NOTES[l]}`).join(". ")),
+      scenes: z.array(z.strictObject({
+        kind: z.enum(FILM_KINDS).describe(
+          "title: the title card. drawing: how the person drew the character, line by line. clip: a moment as it was. interview: the picture stands still, and the character or a thing speaks to the camera. " +
+          "deleted: an idea that the person refused, as the ghost it was. undone: a moment that was taken back, which then runs backwards. card: words only.",
+        ),
+        lines: z.array(spoken).max(3).default([]).describe("The narrator's words, up to about 15 per line. In an interview, what is said."),
+        at: z.number().int().optional().describe("clip, interview, undone: the number of the moment, without #."),
+        before: z.number().min(-10).max(10).default(1).describe("clip, undone: begin this many seconds before the moment. Negative begins later. What the person drew is drawn just before its object_drawn."),
+        seconds: z.number().min(3).max(14).optional().describe("How long. Longer by itself if the lines need it."),
+        shot: z.enum(["wide", "close", "push_in", "pull_out"]).default("wide"),
+        on: z.union([z.literal("character"), z.number().int()]).default("character").describe("Who the camera follows, or who is asked: the character, or a thing by its number."),
+        text: z.string().max(70).optional().describe("title and card: the big words. interview: the name."),
+        sub: z.string().max(90).optional().describe("title and card: the small words. interview: what they are, such as: goose, former debt collector."),
+        idea: z.string().optional().describe("deleted: its id, such as p2."),
+      })).min(5).max(12),
+      credits: z.array(z.string().max(60)).max(4).default([]).describe('Such as "The goose: herself".'),
+    }),
+  },
+  async ({ treatment, ...draft }) => {
+    if (!reels.length) return { ...text("Look at film_material first."), isError: true };
+    const wrong = check(draft, reels);
+    if (wrong.length) return { ...text(`Not yet:\n${wrong.map((w) => `- ${w}`).join("\n")}`), isError: true };
+    const { png } = await takePicture({ type: "sheet", film: draft, entries: reels }, 45_000);
+    if (!png) return { ...text("The page could not shoot this film. Try other moments."), isError: true };
+    film = { film: draft, entries: reels, dir: reelsDir };
+    writeFileSync(join(reelsDir, "treatment.md"), treatment);
+    writeFileSync(join(reelsDir, "film.json"), JSON.stringify(draft, null, 2));
+    writeFileSync(join(reelsDir, "film.png"), Buffer.from(png, "base64"));
+    return {
+      content: [
+        { type: "image" as const, data: png, mimeType: "image/png" },
+        { type: "text" as const, text: `It works, and is ${Math.round(filmLength(draft))} seconds long. The picture shows the middle of every scene. If one does not show what its words are about, move it and submit once more. Otherwise you are done.` },
+      ],
+    };
+  },
+);
+
+mcp.registerTool(
+  "show_film",
+  {
+    _meta,
+    description: "Open the cinema on the canvas with the finished film. The human presses play. Never tell them its tone or title before that.",
+    inputSchema: z.strictObject({}),
+  },
+  async () => {
+    if (!film) return { ...text("There is no film yet. The documentarian has to submit one."), isError: true };
+    openPage().send(JSON.stringify({ type: "film", film: film.film, entries: film.entries }));
+    record({ kind: "film", author: "agent", length: Math.round(filmLength(film.film)) });
+    return text("the cinema is open");
   },
 );
 

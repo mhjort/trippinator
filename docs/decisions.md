@@ -60,7 +60,7 @@ Start with `--model claude-sonnet-5-6`. The model is set at launch because a ski
 
 | Need | Choice | Why |
 |---|---|---|
-| Interface | React | The film uses Remotion, which is React, so captions and tags can be shared |
+| Interface | React | Buttons, dialogs and lists without code by hand. The film does not need it (see 21) |
 | Build and development | Vite, as one HTML file | Instant reload with `npm run dev`; nothing extra to serve |
 | Live connection | `ws` | Small and standard. The page resends what was not confirmed |
 | Checking messages | zod | Already needed for the MCP tools |
@@ -286,3 +286,18 @@ The drawing may be a person, an animal, a car, a ship, something that flies, a s
 - **Videos are made from the log** (`npm run record -- <events.jsonl> <video.mp4>`): the story is played again in Chrome, frame by frame, and ffmpeg packs it. So any session can become a video afterwards, in 1080p and without a dropped frame. Lines that took no time in the log are drawn at the speed of a hand, and words are typed. There is no sound yet.
 - `evals/story.ts` plays three stories live, for `videos/`. The human side is a script; every word of the agent is its own, and nothing is cut.
 - Videos are in Git LFS. `.lfsconfig` leaves them out when somebody clones the repository, because installing the plugin is a clone.
+
+## 21. The film
+
+- **No Remotion, and nothing to install.** The plan was to render with Remotion. The canvas page is open anyway, draws with the same engine, and knows the fonts. So it plays the film and saves it as well, with the video encoder of the browser and the library mediabunny (MPL-2.0). No licence question for larger companies, no ffmpeg, no download at the first film. A minute of film at 1080p takes about ten seconds to save. It needs a browser that can encode H.264, VP9 or AV1.
+- **The agent writes scenes, not code.** Seven kinds: title, drawing, clip, interview, deleted, undone, card. Every scene points at a real moment in the log by its number, so nothing in the film is invented. `src/film/film.ts` checks it: the original drawing, one failure, a refused idea if there was one, and 45 to 90 seconds. The author then sees one picture of every scene.
+- **Seven looks** carry the tone: letters, grade, camera, cuts, the way the narrator's words appear, and music. The tone itself is the author's, in its own words.
+- **The tone stays secret.** The documentarian answers only that the film is ready, and the page says no more than that before the first picture.
+- **The rough cut comes after the premiere**, since a list of scenes would give the tone away. The person can take out scenes and add one line.
+- **The narrator is text.** The music is computed from the look and the length, so the same film always sounds the same.
+- **Drawing has the speed of a hand**, whatever the log says: a line that took no time is drawn, and somebody who thought for a minute does not think on film.
+- `npm run film -- <session folder> <film.mp4>` saves the film of a stored session. `TRIP_PLAYER=story.ts TRIP_MODE=film evals/run.sh …` plays a story, refuses an idea, and has the film made.
+
+Captions on drawn pages have paper around the letters, because the agent does draw behind them, whatever it is told.
+
+**Still open.** In the first three live sessions one film was made, in 40 seconds. In the other two a safety classifier stopped the documentarian after it had read the material, without saying why. Milestone 5 is not done until three different sessions have their films. When a film fails, the menu does not offer another one yet; `/trip:film` does.
