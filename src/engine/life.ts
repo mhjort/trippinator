@@ -1,5 +1,6 @@
 // Things that the person draws later may live, too: a car drives about, a dog trots along. Inside such a thing is a body
 // like the character's own, so it moves in the same way. It stays near the character, and holds still when it is needed.
+import { spoken } from "./beats.ts";
 import { type Form, carry, guessForm, PACE, roundish, shapeAs, wheels } from "./form.ts";
 import { box, dist, length, type Stroke } from "./geometry.ts";
 import { birth, type Hero, posed } from "./hero.ts";
@@ -46,7 +47,8 @@ export function linesOf(o: Prop, T: number) {
 
 export function stepLife(w: World, o: Prop, dt: number) {
   const b = o.body!, h = w.mode === "live" && !w.away && w.hero?.state === "live" ? w.hero : null, { problem: p } = w, open = p && !p.solved ? p.prop : null;
-  const needed = o === open || o === w.answer?.thing || o === w.leaving?.door;
+  const needed = o === open || o === w.answer?.thing || o === w.leaving?.door || o === w.beat?.thing;
+  const talks = w.beat?.how === "talk" && w.beat.thing === o && !!h && !o.held;
   const roams = !needed && !o.held && !o.follows && !o.vy && !o.tilt && !o.treasure && w.mode === "live";
   if (roams) {
     const near = h ? h.x : w.W / 2, room = h ? (h.w * h.k + o.w) / 2 : 0, plan = (o.plan ??= { off: 0, until: 0, go: false, pan: w.pan });
@@ -70,6 +72,12 @@ export function stepLife(w: World, o: Prop, dt: number) {
     if (plan.go) o.x += Math.max(-most, Math.min(most, d * 1.5)) * dt + drift;
   }
 
+  if (talks && w.beat!.phase === "do") {
+    // Nobody talks well from inside the other one.
+    const off = Math.sign(o.x - h!.x) || 1, room = (h!.w * h!.k + o.w) / 2 + 26;
+    if (Math.abs(o.x - h!.x) < room && o.x > o.w / 2 + 8 && o.x < w.W - o.w / 2 - 8) o.x += off * 130 * dt;
+  }
+
   // Wheels and legs follow from how it really moved, whoever moved it.
   const x = o.x + w.pan, moved = (x - (o.was ?? x)) / dt, real = Math.abs(moved) < 1200 ? moved : 0, up = o.held === "head" || o.held === "air" || !!o.vy;
   o.was = x;
@@ -77,6 +85,7 @@ export function stepLife(w: World, o: Prop, dt: number) {
   const v = Math.abs(o.speed), tall = b.h;
   if (o.held && h) b.face = h.face;
   else if (v > 24) b.face = Math.sign(o.speed);
+  if (talks) b.face = h!.x >= o.x ? 1 : -1;
   b.act = v > 14 ? "walk" : h?.act === "dance" && !needed ? "dance" : "stand";
   b.air = up;
   b.want = up ? 0 : Math.abs(real);
@@ -89,5 +98,9 @@ export function stepLife(w: World, o: Prop, dt: number) {
   b.bob = still ? 0 : b.form === "hopper" ? hop * tall * 0.2 : Math.abs(s) * tall * 0.035;
   b.tilt = b.act === "dance" ? s * 0.2 : still ? s * 0.01 : s * 0.035;
   if (b.form !== "biped" && b.form !== "hopper") carry(b, dt, { H: w.H, low: !roams });
+  if (talks && spoken(w)?.who === "thing") {
+    b.tilt += b.face * (0.05 + Math.sin(w.T * 9) * 0.035);
+    b.hands = "talk";
+  } else b.hands = undefined;
   if (!o.held && !o.vy) o.y = w.G - (b.alt ?? 0);
 }

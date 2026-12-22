@@ -260,3 +260,12 @@ The drawing may be a person, an animal, a car, a ship, something that flies, a s
 - It holds still when it is the answer to a problem, or a door. Its wheels and legs follow from how far it really moved, so they also turn when the character rides it.
 - It belongs to its page and does not come along to the next one.
 - Only sessions started with `lively` do this, so old logs replay as before.
+
+## 18. The character does not walk all the time
+
+- **It stops by itself** (`src/engine/beats.ts`): a rest every 9 to 16 seconds, a close look at a large thing, and a small one is picked up, carried for a while and put down. In tests it stands still for 12 to 45% of the time.
+- **It talks** with everybody who lives. They face each other, and speech balloons appear one after another. A talk that it begins by itself is a scribble, like in a silent film. The agent hears `characters_met` and its words take the place of the scribbles, so nobody waits for the agent.
+- **The agent sets the beats that matter** with `interact`: look, pick_up, put_down, push, sit, hug, talk, rest.
+- The poses are lean, hands and seat, added to how each kind of body moves. A blob without arms leans and squashes, so every drawing can do everything.
+- A problem, an answer, a door, a dance or a page turn ends the moment at once. With a problem open it does not rest by itself, because its attempts already have pauses.
+- Old logs have no `acts`, so they replay as before.

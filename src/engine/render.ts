@@ -5,6 +5,7 @@ import { fold, layout, MOODS, type Scene, SKETCH, TURN } from "./pages.ts";
 import { popped, shape, target, type Wish } from "./wishes.ts";
 import { between, type Lens, lensAt, type Link } from "./gate.ts";
 import { radius } from "./physics.ts";
+import { spoken } from "./beats.ts";
 import { fontOf, LOOKS, RESTYLE, tint } from "./styles.ts";
 import { type Emote, LOOP, PEN, type World, ZONE } from "./world.ts";
 
@@ -507,6 +508,47 @@ function drawLabels(g: Pen, w: World) {
   }
 }
 
+/** An oval around (0, 0), with a tail in the direction of what it is about. */
+function balloon(g: Pen, w: World, a: number, b: number, way: number, far: number, seed: number) {
+  const edge = Array.from({ length: 27 }, (_, i): Point => {
+    // The tail is a gap in the oval, drawn out.
+    const t = way + 0.16 + (i / 26) * (6.283 - 0.32);
+    return [Math.sign(Math.cos(t)) * Math.abs(Math.cos(t)) ** 0.75 * a, Math.sign(Math.sin(t)) * Math.abs(Math.sin(t)) ** 0.75 * b];
+  });
+  const reach = Math.min(far - 6, Math.hypot(Math.cos(way) * a, Math.sin(way) * b) + 34);
+  const tip: Point = [Math.cos(way) * reach, Math.sin(way) * reach], all: Point[] = [...edge, tip, tip, edge[0], edge[0]];
+  g.fillStyle = w.style === "scribble" ? (w.dark ? "#101a42" : "#fffaf0") : tint(w.style, w.dark ? "#101a42" : "#fffaf0", "paper", w.dark);
+  g.beginPath();
+  for (const p of all) g.lineTo(p[0], p[1]);
+  g.fill();
+  line(g, w, all, 0, 3.5, seed);
+}
+
+/** What somebody says in a talk. As long as nobody has written the words, it is a scribble. */
+function drawSpeech(g: Pen, w: World) {
+  const now = spoken(w), o = w.beat?.thing, h = w.hero;
+  if (!now || !h) return;
+  const mine = now.who === "character" || !o, x = mine ? h.x : o.x, top = mine ? h.y - h.h * h.k - h.bob : o.y - o.h * (o.k ?? 1);
+  const { lines, a, b } = now.text === null ? { lines: [], a: 46, b: 27 } : shape(now.text);
+  // Away from the other one, and never off the page.
+  const off = o ? Math.sign(x - (mine ? o.x : h.x)) || 1 : h.face, at: Point = [Math.max(a + 8, Math.min(w.W - a - 8, x + off * a * 0.45)), Math.max(b + 96, top - b - 30)];
+  const pop = w.calm ? 1 : Math.min(1, now.age * 7 + 0.2, now.left * 7 + 0.2), dx = x - at[0], dy = Math.max(top - 4, at[1] + b + 12) - at[1];
+  g.save();
+  g.translate(at[0], at[1]);
+  g.scale(pop, pop);
+  balloon(g, w, a, b, Math.atan2(dy, dx), Math.hypot(dx, dy), 650 + now.n);
+  g.font = fontOf(w.style, 22);
+  g.textAlign = "center";
+  g.fillStyle = palette(w).ink;
+  lines.forEach((l, i) => g.fillText(l, 0, (i - (lines.length - 1) / 2) * 24 + 6));
+  if (now.text === null)
+    for (const n of [0, 1]) {
+      const long = Math.round(Math.min(1, Math.max(0, now.age * 1.6 - n * 0.5)) * (n ? 8 : 12));
+      if (long > 1) line(g, w, Array.from({ length: long }, (_, i): Point => [-28 + i * 5, (n ? 9 : -6) + jitter(i + now.n * 13, n + 3) * 11]), 0, 3, 660 + n);
+    }
+  g.restore();
+}
+
 /** A balloon with what the person asked for. While the agent makes it, a pencil scribbles in it. It bursts where the thing appears. */
 function drawWish(g: Pen, w: World, q: Wish) {
   const { lines, a, b: low } = shape(q.text), making = q.state === "promised", b = low + (making ? 9 : 0), pop = popped(w, q), { ink } = palette(w);
@@ -524,18 +566,7 @@ function drawWish(g: Pen, w: World, q: Wish) {
   g.globalAlpha = 1 - pop;
   const beat = making ? 1 + Math.sin(w.T * 5) * 0.015 : 1;
   g.scale(beat, beat);
-  const edge = Array.from({ length: 27 }, (_, i): Point => {
-    // The tail is a gap in the oval, drawn out towards what it is about.
-    const t = way + 0.16 + (i / 26) * (6.283 - 0.32);
-    return [Math.sign(Math.cos(t)) * Math.abs(Math.cos(t)) ** 0.75 * a, Math.sign(Math.sin(t)) * Math.abs(Math.sin(t)) ** 0.75 * b];
-  });
-  const reach = Math.min(Math.hypot(tx - q.x, ty - q.y) - 6, Math.hypot(Math.cos(way) * a, Math.sin(way) * b) + 34);
-  const tip: Point = [Math.cos(way) * reach, Math.sin(way) * reach], all: Point[] = [...edge, tip, tip, edge[0], edge[0]];
-  g.fillStyle = w.style === "scribble" ? (w.dark ? "#101a42" : "#fffaf0") : tint(w.style, w.dark ? "#101a42" : "#fffaf0", "paper", w.dark);
-  g.beginPath();
-  for (const p of all) g.lineTo(p[0], p[1]);
-  g.fill();
-  line(g, w, all, 0, 3.5, 600 + q.id);
+  balloon(g, w, a, b, way, Math.hypot(tx - q.x, ty - q.y), 600 + q.id);
   g.font = fontOf(w.style, 22);
   g.textAlign = "center";
   g.fillStyle = ink;
@@ -719,7 +750,10 @@ export function drawPage(g: Pen, w: World) {
   if (w.hero && w.mode === "live" && !w.away) drawHero(g, w, w.hero);
   drawIdeas(g, w);
   drawLabels(g, w);
-  if (w.mode === "live") for (const q of w.wishes) drawWish(g, w, q);
+  if (w.mode === "live") {
+    drawSpeech(g, w);
+    for (const q of w.wishes) drawWish(g, w, q);
+  }
   drawStrokes(g, w, w.pending, PEN, 60);
   drawStrokes(g, w, w.drawing(), PEN, 99);
 }

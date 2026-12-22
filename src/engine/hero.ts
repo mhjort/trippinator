@@ -35,6 +35,10 @@ export interface Hero extends Rig {
   want?: number;
   ahead?: number;
   alt?: number;
+  /** What it does with its hands, how far it leans over, and how far it has sat down. See beats.ts. */
+  hands?: "up" | "out" | "down" | "talk" | "hips";
+  lean?: number;
+  sits?: number;
   /** Running off the page. */
   gone?: boolean;
 }
@@ -74,6 +78,15 @@ function pose(e: Limb, h: Hero) {
   const own = holds(h, e.kind, e.side, e.ph);
   if (own !== null) return own;
   const s = Math.sin(h.t + e.ph), m = h.air ? "air" : h.act;
+  if (h.sits && e.kind === "leg") return (e.ph ? -1.05 : -1.3) * h.sits;
+  if (h.hands && e.kind === "arm" && m !== "air") {
+    const front = e.side > 0;
+    if (h.hands === "up") return -e.side * 1.15 + s * 0.04;
+    if (h.hands === "out") return front ? -0.55 : -1.1;
+    if (h.hands === "down") return front ? 0.35 : -0.8;
+    if (h.hands === "talk") return -e.side * 0.45 + Math.sin(h.t * 3.4 + e.ph) * 0.4;
+    return e.side * 0.3;
+  }
   if (m === "stand" && e.kind !== "hair") return e.kind === "leg" ? 0 : s * 0.06;
   if (e.kind === "leg") return m === "air" ? (e.ph ? -0.5 : 0.5) : m === "dance" ? s * 0.3 : s * (m === "panic" ? 0.75 : 0.45);
   if (e.kind === "arm") {

@@ -15,6 +15,7 @@ import { curve } from "../engine/geometry.ts";
 import { type Mood, MOODS } from "../engine/pages.ts";
 import { OUTCOMES, USES } from "../engine/problem.ts";
 import { STYLE_NOTES, STYLES } from "../engine/styles.ts";
+import { DEEDS } from "../engine/beats.ts";
 import { FORM_NOTES, FORMS } from "../engine/form.ts";
 import { WAYS } from "../engine/gate.ts";
 import { PLACES } from "../engine/wishes.ts";
@@ -69,7 +70,7 @@ const proposals = new Proposals(join(sessionDir, "proposals"));
 let sandbox: Promise<Sandbox> | null = null;
 
 /** World events that are worth the agent's attention. Strokes and thunder are not. */
-const MOVES: WorldEvent["type"][] = ["character_born", "object_drawn", "proposal_accepted", "proposal_refused", "proposal_undone", "human_spoke", "human_went_quiet", "started_over", "treasure_found", "goal_reached", "proposal_ignored", "proposal_broke", "human_changed_character", "human_changed_object", "human_turned_page", "problem_solved", "wish_waiting", "human_looked_closer"];
+const MOVES: WorldEvent["type"][] = ["character_born", "object_drawn", "proposal_accepted", "proposal_refused", "proposal_undone", "human_spoke", "human_went_quiet", "started_over", "treasure_found", "goal_reached", "proposal_ignored", "proposal_broke", "human_changed_character", "human_changed_object", "human_turned_page", "problem_solved", "wish_waiting", "human_looked_closer", "characters_met"];
 
 async function passOn({ type, id: proposal, ...detail }: WorldEvent) {
   proposals.heard({ type, id: proposal, ...detail });
@@ -322,6 +323,33 @@ mcp.registerTool(
     }
     if (!inputs.length) return { ...text("Nothing to do."), isError: true };
     doOnPage(...inputs, ...fulfil(wish));
+    return text("done");
+  },
+);
+
+mcp.registerTool(
+  "interact",
+  {
+    _meta,
+    description:
+      "The character stops walking and does something with a thing, or talks with it. It goes there by itself first. " +
+      "look: a close look. pick_up: lifts it onto its head and carries it for a while. put_down. push: shoves it along. sit: on the thing, or on the ground without one. " +
+      "hug. talk: they stand face to face and the lines appear one after another in speech balloons; without a thing it talks to itself. rest: a pause. " +
+      "To answer an open problem use try_answer instead; talking with somebody is possible all the time.",
+    inputSchema: z.strictObject({
+      how: z.enum(DEEDS),
+      thing: z.number().int().optional().describe("Its number, from the move or from look."),
+      lines: z
+        .array(z.strictObject({ who: z.enum(["character", "thing"]), text: z.string().min(1).max(60) }))
+        .max(6).optional()
+        .describe("For talk: two to four short lines, up to 8 words each, taking turns."),
+      wish,
+    }),
+  },
+  async ({ how, thing, lines, wish }) => {
+    if (thing === undefined && !["talk", "sit", "rest", "put_down"].includes(how)) return { ...text(`To ${how.replace("_", " ")}, it needs a thing.`), isError: true };
+    if (how === "talk" && !lines?.length) return { ...text("A talk needs lines."), isError: true };
+    doOnPage({ type: "interact", how, thing, lines }, ...fulfil(wish));
     return text("done");
   },
 );

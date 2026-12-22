@@ -21,7 +21,8 @@ export function summary(w: World) {
     mode: w.mode,
     character: h && {
       name: w.name || null,
-      doing: h.act,
+      doing: w.beat ? `${w.beat.how}${w.beat.thing ? ` with thing ${w.beat.thing.id}` : ""}` : h.act,
+      ...(w.carried && { carries: `thing ${w.carried.thing.id}` }),
       moves_as: w.physics ? "ball" : (w.form ?? (h.legs ? "biped" : "hopper")),
       strokes: parts(w).map(({ s, n, part }) => `${n}:${s.u ? "colour" : part}`).join(" "),
     },
