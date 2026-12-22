@@ -33,29 +33,54 @@ nav button { flex: none; white-space: nowrap; }
 hr { width: 100%; margin: 0; border: 0; border-top: 2px dashed var(--ink); opacity: .4; }
 
 /* The tools: a strip at the edge that folds into one button. */
-section { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); max-height: calc(100% - 24px); overflow-y: auto; scrollbar-width: none; display: grid; gap: 8px; justify-items: center; }
-section.open { padding: 8px; background: var(--button); border: 2.5px solid var(--ink); border-radius: 18px 14px 20px 13px; }
-section div { display: grid; grid-template-columns: repeat(2, 36px); gap: 4px; }
-section.open div { padding-top: 8px; border-top: 2px dashed color-mix(in srgb, var(--ink) 35%, transparent); }
-section button { width: 36px; min-height: 36px; padding: 0; display: grid; place-items: center; border-color: transparent; border-radius: 11px 13px 10px 14px; }
-section button:hover { border-color: var(--ink); }
-section svg { width: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-section i { border-radius: 50%; background: currentColor; }
-section .pen { width: 30px; min-height: 30px; margin: 3px; border-color: var(--ink); border-radius: 50%; }
-section:not(.open) button { width: 48px; min-height: 48px; border-color: var(--ink); }
-section:not(.open) div { grid-template-columns: 48px; }
+.strip { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); max-height: calc(100% - 24px); overflow-y: auto; scrollbar-width: none; display: grid; gap: 8px; justify-items: center; }
+.strip.open { padding: 8px; background: var(--button); border: 2.5px solid var(--ink); border-radius: 18px 14px 20px 13px; }
+.strip div { display: grid; grid-template-columns: repeat(2, 36px); gap: 4px; }
+.strip.open div { padding-top: 8px; border-top: 2px dashed color-mix(in srgb, var(--ink) 35%, transparent); }
+.strip button { width: 36px; min-height: 36px; padding: 0; display: grid; place-items: center; border-color: transparent; border-radius: 11px 13px 10px 14px; }
+.strip button:hover { border-color: var(--ink); }
+.strip svg { width: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.strip i { border-radius: 50%; background: currentColor; }
+.strip .pen { width: 30px; min-height: 30px; margin: 3px; border-color: var(--ink); border-radius: 50%; }
+.strip:not(.open) button { width: 48px; min-height: 48px; border-color: var(--ink); }
+.strip:not(.open) div { grid-template-columns: 48px; }
 .held { position: relative; }
-section.open .held { width: 76px; min-height: 28px; }
+.strip.open .held { width: 76px; min-height: 28px; }
 .held i { position: absolute; right: -2px; bottom: -2px; width: 17px; height: 17px; border: 2.5px solid var(--ink); }
 @media (pointer: coarse) {
-  section div { grid-template-columns: repeat(2, 44px); }
-  section button { width: 44px; min-height: 44px; }
-  section .pen { width: 38px; min-height: 38px; }
+  .strip div { grid-template-columns: repeat(2, 44px); }
+  .strip button { width: 44px; min-height: 44px; }
+  .strip .pen { width: 38px; min-height: 38px; }
+}
+
+/* The lower corners of the page turn it. */
+.corner { position: absolute; right: 0; bottom: 0; width: 72px; height: 72px; padding: 0 6px 6px 0; border: 0; border-radius: 0; display: grid; place-items: end; background: linear-gradient(to top left, var(--button) 48%, var(--ink) 48% 51.5%, transparent 51.5%); transition: width .15s, height .15s; }
+.corner:hover { width: 84px; height: 84px; transform: none; }
+.corner.back { right: auto; left: 0; padding: 0 0 6px 6px; place-items: end start; background: linear-gradient(to top right, var(--button) 48%, var(--ink) 48% 51.5%, transparent 51.5%); }
+.corner svg { width: 24px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.corner small { position: absolute; right: 34px; bottom: 3px; font-size: 15px; }
+@media (max-width: 860px) { .corner { bottom: 70px; } }
+
+.book { width: min(940px, 100vw - 24px); max-height: calc(100vh - 32px); padding: 0; border: 3px solid var(--ink); border-radius: 18px 22px 16px 24px; background: var(--button); color: var(--ink); overflow-y: auto; }
+.book::backdrop { background: #0008; }
+.book menu { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; justify-content: flex-end; margin: 0; padding: 10px 12px; background: var(--button); }
+.book .story { all: unset; display: block; padding: 0 28px 28px; }
+.book h1 { text-align: center; margin: 0 0 18px; }
+.book article { margin: 0 0 48px; break-inside: avoid; }
+.book img { display: block; width: 100%; border: 3px solid var(--ink); border-radius: 14px 18px 13px 20px; }
+.book p { display: block; overflow: visible; max-width: none; margin: 8px 4px; text-align: left; }
+.book .first { font-size: 30px; line-height: 1.15; margin-top: 14px; }
+.book .human { opacity: .65; font-style: italic; }
+@media print {
+  html, body { height: auto; overflow: visible; background: none; }
+  main > :not(.book), .book menu { display: none; }
+  .book { position: static; width: auto; max-height: none; border: 0; overflow: visible; color: #1b1916; background: none; }
+  .book article { break-after: page; }
 }
 
 /* Nothing is in the way of a line that is being drawn. */
-section, nav, aside { transition: opacity .15s; }
-.busy section, .busy nav, .busy aside { opacity: .25; pointer-events: none; }
+.strip, nav, aside, .corner { transition: opacity .15s; }
+.busy .strip, .busy nav, .busy aside, .busy .corner { opacity: .25; pointer-events: none; }
 .busy nav > * { pointer-events: none; }
 
 button { font: inherit; min-height: 44px; padding: 4px 16px; border: 2.5px solid var(--ink); border-radius: 14px 18px 13px 20px; background: var(--button); color: var(--ink); cursor: pointer; }

@@ -1,11 +1,9 @@
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { Act } from "../engine/hero.ts";
 import { COLOURS } from "../engine/render.ts";
 import type { Tool, Trip } from "./trip.ts";
 
 const PENS = ["Ink", "Red", "Blue", "White", "Gold", "Green", "Brown", "Pink"];
 const SIZES: [name: string, size: number][] = [["Fine", 0.5], ["Normal", 1], ["Thick", 2], ["Fat", 4]];
-const ACTS: Act[] = ["walk", "dance", "panic"];
 /** Name, key and icon, on a 24 x 24 grid. */
 const KINDS: Record<Tool["kind"], [name: string, key: string, icon: ReactNode]> = {
   pen: ["Pen", "p", <path d="M4 20l1-5L16 4l4 4L9 19zM14 6l4 4" />],
@@ -46,7 +44,7 @@ interface StripProps {
 function Strip({ tool, change, open, setOpen, trip }: StripProps) {
   const view = trip.snapshot(), drawing = view.mode === "draw", [kind, , icon] = KINDS[tool.kind];
   return (
-    <section aria-label="Drawing tools" className={open ? "open" : undefined}>
+    <section aria-label="Drawing tools" className={open ? "strip open" : "strip"}>
       <button className="held" aria-expanded={open} aria-label="Tools" title={open ? "Fold the tools away (T)" : `${kind}. Open the tools (T)`} onClick={() => setOpen(!open)}>
         <Icon>{open ? <path d="M15 5l-7 7 7 7" /> : icon}</Icon>
         {!open && tool.kind !== "eraser" && <i style={{ background: colourOf(tool.colour) }} />}
@@ -103,11 +101,53 @@ function Strip({ tool, change, open, setOpen, trip }: StripProps) {
   );
 }
 
+type Leaves = Awaited<ReturnType<Trip["book"]>>;
+
+/** The whole story to read, print or keep. */
+function Book({ name, pages, onClose }: { name: string; pages: Leaves; onClose: () => void }) {
+  const box = useRef<HTMLDialogElement>(null), story = useRef<HTMLElement>(null);
+  const title = name ? `The book of ${name}` : "The book";
+  useEffect(() => box.current!.showModal(), []);
+  const save = () => {
+    const page = document.implementation.createHTMLDocument(title), style = page.createElement("style"), charset = page.createElement("meta");
+    charset.setAttribute("charset", "utf-8");
+    style.textContent = `body{margin:0 auto;max-width:900px;padding:24px;background:#fffaf0;color:#1b1916;font:20px/1.4 "Patrick Hand","Comic Sans MS",cursive}
+h1{text-align:center;font-weight:400}article{margin:0 0 56px;break-inside:avoid}img{width:100%;border:3px solid;border-radius:14px 18px 13px 20px;box-sizing:border-box}
+p{margin:8px 0}.first{font-size:30px;line-height:1.15}.human{opacity:.65;font-style:italic}`;
+    page.head.append(charset, style);
+    page.body.append(page.importNode(story.current!, true));
+    const url = URL.createObjectURL(new Blob(["<!doctype html>\n", page.documentElement.outerHTML], { type: "text/html" }));
+    Object.assign(document.createElement("a"), { href: url, download: `${title}.html` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
+  return (
+    <dialog ref={box} className="book" onClose={onClose} aria-label={title}>
+      <menu>
+        <button onClick={save}>Save</button>
+        <button onClick={() => print()}>Print</button>
+        <button className="strong" onClick={() => box.current!.close()}>Close</button>
+      </menu>
+      <section ref={story} className="story">
+        <h1>{title}</h1>
+        {pages.map(({ picture, lines }, i) => {
+          const first = lines.findIndex((l) => l.who === "agent");
+          return (
+            <article key={i}>
+              <img src={picture} alt={`Page ${i + 1}`} />
+              {lines.map((l, j) => <p key={j} className={j === first ? "first" : l.who}>{l.who === "human" ? `“${l.text}”` : l.text}</p>)}
+            </article>
+          );
+        })}
+      </section>
+    </dialog>
+  );
+}
+
 export function App({ trip }: { trip: Trip }) {
   const view = useSyncExternalStore(trip.subscribe, trip.snapshot);
   const { mode, caption, tip } = view;
   const [tool, setTool] = useState<Tool>({ kind: "pen", colour: 0, size: 1, smooth: false, mirror: false });
-  const [open, setOpen] = useState(roomy), [more, setMore] = useState(false);
+  const [open, setOpen] = useState(roomy), [more, setMore] = useState(false), [book, setBook] = useState<Leaves | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null), held = useRef(tool);
   held.current = tool;
   /** Picking a colour while erasing means that you want to draw again. */
@@ -122,7 +162,12 @@ export function App({ trip }: { trip: Trip }) {
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
       if (e.key === "Escape") return setMore(false);
-      if (e.target instanceof HTMLTextAreaElement || e.altKey) return;
+      if (e.altKey || document.querySelector("dialog[open]")) return;
+      const typing = e.target instanceof HTMLTextAreaElement;
+      // With nothing written yet, the arrows still turn pages.
+      if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && !(typing && e.target.value) && !e.metaKey && !e.ctrlKey)
+        return trip.input({ type: "leaf", to: trip.snapshot().page + (e.key === "ArrowRight" ? 1 : -1) });
+      if (typing) return;
       const key = e.key.toLowerCase();
       if (e.metaKey || e.ctrlKey) {
         if (key !== "z") return;
@@ -167,6 +212,23 @@ export function App({ trip }: { trip: Trip }) {
         </aside>
       )}
       {mode !== "origin" && <Strip {...{ tool, change, open, setOpen, trip }} />}
+      {mode === "live" && (
+        <>
+          {view.page > 0 && (
+            <button className="corner back" aria-label="Previous page" title="Previous page (left arrow)" onClick={() => trip.input({ type: "leaf", to: view.page - 1 })}>
+              <Icon><path d="M15 5l-7 7 7 7" /></Icon>
+            </button>
+          )}
+          <button
+            className="corner" aria-label={view.page + 1 < view.pages ? "Next page" : "New page"} title={`${view.page + 1 < view.pages ? "Next page" : "Turn to a new page"} (right arrow)`}
+            onClick={() => trip.input({ type: "leaf", to: view.page + 1 })}
+          >
+            <Icon><path d={view.page + 1 < view.pages ? "M9 5l7 7-7 7" : "M12 5v14M5 12h14"} /></Icon>
+            <small>{view.page + 1}</small>
+          </button>
+        </>
+      )}
+      {book && <Book name={view.name} pages={book} onClose={() => setBook(null)} />}
       <nav>
         {mode !== "origin" && <Talk onSay={(text) => trip.input({ type: "talk", text })} />}
         {mode === "draw" && (
@@ -176,13 +238,9 @@ export function App({ trip }: { trip: Trip }) {
           <div className="more">
             {more && (
               <div role="group" aria-label="More">
-                {mode === "live" && ACTS.map((act) => (
-                  <button key={act} aria-pressed={view.act === act} onClick={pick(() => trip.input({ type: "act", act }))}>
-                    {act[0].toUpperCase() + act.slice(1)}
-                  </button>
-                ))}
-                <hr />
+                {mode === "live" && <button onClick={pick(async () => setBook(await trip.book()))}>Read the book</button>}
                 {mode === "live" && <button onClick={pick(() => trip.input({ type: "origin" }))}>Watch its origin</button>}
+                <hr />
                 <button onClick={pick(() => trip.input({ type: "fresh" }))}>Start over</button>
               </div>
             )}

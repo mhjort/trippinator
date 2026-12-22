@@ -11,6 +11,8 @@ import page from "../../build/index.html";
 import { type View, VIEWS } from "../engine/picture.ts";
 import { COLOUR_NAMES } from "../engine/render.ts";
 import { EMOTES, type Input, type WorldEvent } from "../engine/world.ts";
+import { curve } from "../engine/geometry.ts";
+import { type Mood, MOODS } from "../engine/pages.ts";
 import type { Proposal, Sandbox } from "../engine/script.ts";
 import type { Entry as LogEntry } from "../engine/session.ts";
 import { createSandbox } from "../sandbox/index.ts";
@@ -62,7 +64,7 @@ const proposals = new Proposals(join(sessionDir, "proposals"));
 let sandbox: Promise<Sandbox> | null = null;
 
 /** World events that are worth the agent's attention. Strokes and thunder are not. */
-const MOVES: WorldEvent["type"][] = ["character_born", "object_drawn", "proposal_accepted", "proposal_refused", "proposal_undone", "human_spoke", "human_went_quiet", "started_over", "treasure_found", "goal_reached", "proposal_ignored", "proposal_broke", "human_changed_character", "human_changed_object"];
+const MOVES: WorldEvent["type"][] = ["character_born", "object_drawn", "proposal_accepted", "proposal_refused", "proposal_undone", "human_spoke", "human_went_quiet", "started_over", "treasure_found", "goal_reached", "proposal_ignored", "proposal_broke", "human_changed_character", "human_changed_object", "human_turned_page"];
 
 async function passOn({ type, id: proposal, ...detail }: WorldEvent) {
   proposals.heard({ type, id: proposal, ...detail });
@@ -202,6 +204,8 @@ mcp.registerTool(
 
 const Colour = z.enum(COLOUR_NAMES).describe("ink is dark by day and light at night. black stays black: use it on white, gold and other fills, such as pupils.");
 const filled = z.boolean().default(false).describe("Fill the closed shape with its colour. Draw an ink outline after it if it needs one.");
+const round = z.boolean().default(false).describe("Bend smoothly through the points. For everything soft or round: balls, bubbles, clouds, moons, leaves, waves, animals. 6 to 8 points make a circle. Without it, corners are sharp.");
+const pointsOf = (s: { round: boolean; points: [number, number][] }) => (s.round ? curve(s.points) : s.points);
 
 mcp.registerTool(
   "look",
@@ -253,12 +257,12 @@ mcp.registerTool(
       "or drop something you draw into the world.",
     inputSchema: z.strictObject({
       name: z.string().max(24).optional(),
-      move: z.enum(["walk", "dance", "panic", "jump", "turn"]).optional(),
+      move: z.enum(["walk", "stand", "dance", "panic", "jump", "turn"]).optional(),
       emote: z.enum(EMOTES).optional(),
       drop: z
         .strictObject({
           strokes: z
-            .array(z.strictObject({ colour: Colour.default("ink"), filled, points: z.array(z.tuple([z.number().min(0).max(100), z.number().min(0).max(100)])).min(2).max(40) }))
+            .array(z.strictObject({ colour: Colour.default("ink"), filled, round, points: z.array(z.tuple([z.number().min(0).max(100), z.number().min(0).max(100)])).min(2).max(40) }))
             .min(1).max(10)
             .describe("Your drawing as lines through points. x runs 0 to 100 left to right, y 0 at the top to 100 at the ground."),
           size: z.number().min(20).max(200).default(80).describe("Width and height of the drawing area in pixels. The character is about 250 tall."),
@@ -275,7 +279,7 @@ mcp.registerTool(
     if (move) inputs.push({ type: "move_hero", move });
     if (emote) inputs.push({ type: "emote", emote });
     if (drop) {
-      const strokes = drop.strokes.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, p: s.points }));
+      const strokes = drop.strokes.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, p: pointsOf(s) }));
       inputs.push({ type: "drop", strokes, size: drop.size, where: drop.where, count: drop.count, treasure: drop.treasure });
     }
     if (!inputs.length) return { ...text("Nothing to do."), isError: true };
@@ -299,6 +303,7 @@ mcp.registerTool(
           z.strictObject({
             colour: Colour.default("ink"),
             filled,
+            round,
             part: Part.default("body").describe("body stays still (eyes, mouth, clothes), leg steps, arm swings, hair sways (tail, ears, hair)."),
             points: z.array(z.tuple([percent, percent])).min(1).max(40),
           }),
@@ -314,7 +319,7 @@ mcp.registerTool(
     const inputs: Input[] = [];
     if (erase) inputs.push({ type: "erase", strokes: erase });
     if (recolour) inputs.push({ type: "recolour", c: Colour.options.indexOf(recolour.colour), strokes: recolour.strokes, inside: recolour.inside });
-    if (draw) inputs.push({ type: "draw_on", strokes: draw.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, part: s.part, p: s.points })) });
+    if (draw) inputs.push({ type: "draw_on", strokes: draw.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, part: s.part, p: pointsOf(s) })) });
     if (size) inputs.push({ type: "resize_hero", size });
     if (!inputs.length) return { ...text("Nothing to do."), isError: true };
     doOnPage(...inputs);
@@ -323,6 +328,48 @@ mcp.registerTool(
 );
 
 const Switch = z.enum(["night", "rain", "float", "hat", "mate", "egg"]);
+
+const line = z.string().max(160).regex(/\p{L}/u, "It needs words.");
+const across = z.number().min(-5).max(105), down = z.number().min(-5).max(72);
+
+mcp.registerTool(
+  "turn_page",
+  {
+    _meta,
+    description:
+      "Turn to a new page of the storybook, with a place that you draw. The character comes along; the objects and ideas of the old page stay there. " +
+      "With here, draw the place on the page that is open, for example after the human turned to an empty one.",
+    inputSchema: z.strictObject({
+      text: line.describe("The first line of the page, under 15 words. It is shown like say."),
+      move_id: z.number().int().optional().describe("The move this answers."),
+      mood: z.enum(Object.keys(MOODS) as [Mood, ...Mood[]]).describe("Colours of the air and the ground. night, deep, cave and space are dark, and ink is light there."),
+      backdrop: z
+        .array(z.strictObject({ colour: Colour.default("ink"), filled, round, width: z.number().min(0.4).max(4).default(1), points: z.array(z.tuple([across, down])).min(2).max(40) }))
+        .min(1).max(40)
+        .describe(
+          "The place, from back to front, as lines through points. x runs 0 to 100 across, y 0 at the top to 56 at the ground; 57 to 66 is below ground. " +
+            "Both units are equally long, so a circle stays round. Large shapes, filled first and then outlined. Leave the middle and y under 14 calm.",
+        ),
+      sun: z.boolean().default(false).describe("Is the sun in the sky? Not indoors or under water."),
+      character: z
+        .strictObject({
+          at: z.number().min(8).max(92).default(35).describe("Where it stands, 0 to 100 across."),
+          size: z.number().min(0.25).max(1.4).default(1).describe("Small makes the place feel huge."),
+          doing: z.enum(["walk", "stand", "dance", "panic", "away"]).default("walk").describe("away: it is not on this page."),
+        })
+        .prefault({}),
+      bring: z.array(z.string()).default([]).describe("What is switched on and comes along, such as p6 or hat."),
+      here: z.boolean().default(false),
+    }),
+  },
+  async ({ text: words, move_id, mood, backdrop, sun, character, bring, here }) => {
+    const start = move_id === undefined ? undefined : sentAt.get(move_id);
+    const strokes = backdrop.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, s: s.width, p: pointsOf(s) }));
+    doOnPage({ type: "page", text: words, scene: { mood, sun, backdrop: strokes, hero: character }, bring, here });
+    record({ kind: "say", author: "agent", id: move_id, line: words, page: true, ...(start && { delayMs: Date.now() - start }) });
+    return text(here ? "drawn" : "turned");
+  },
+);
 
 mcp.registerTool(
   "change_world",

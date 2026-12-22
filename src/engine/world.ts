@@ -2,6 +2,7 @@ import { box, dist, inside, length, mod, type Point, seeded, type Stroke, throug
 import { type Act, birth, type Hero, posed, potato } from "./hero.ts";
 import { type Idea, IDEAS } from "./ideas.ts";
 import { fillAt, filled, mirrored, smooth, taper, touched } from "./paint.ts";
+import { MOODS, MOST_PAGES, type Page, type Scene, TURN } from "./pages.ts";
 import type { Part, RigFix } from "./rig.ts";
 import { type Mods, type Proposal, type Sandbox, ScriptIdea } from "./script.ts";
 
@@ -20,6 +21,7 @@ export type Input =
   | { type: "undo" }
   | { type: "redo" }
   | { type: "go" }
+  /** From logs of the time when the page had buttons for it. Nobody steers the character now. */
   | { type: "act"; act: Act }
   | { type: "yes" }
   | { type: "no" }
@@ -27,6 +29,8 @@ export type Input =
   | { type: "fresh" }
   /** The person says something to the agent. */
   | { type: "talk"; text: string }
+  /** The person leafs to a page, counted from 0. One past the last is a new, empty one. */
+  | { type: "leaf"; to: number }
   // From the agent:
   | { type: "say"; line: string }
   | { type: "name"; name: string }
@@ -42,6 +46,8 @@ export type Input =
   | { type: "erase"; strokes: number[] }
   | { type: "resize_hero"; size: number }
   | { type: "goal"; text: string }
+  /** Turns to a new page, or with `here` draws the scene on the open one. `bring`: ideas that come along. */
+  | { type: "page"; text: string; scene: Omit<Scene, "since">; bring?: string[]; here?: boolean }
   | { type: "switch"; id: string; on: boolean }
   /** An idea from an agent. `asked`: the person asked for it, so it needs no yes. */
   | { type: "offer"; proposal: Proposal; asked?: boolean };
@@ -50,7 +56,7 @@ export const EMOTES = ["heart", "question", "surprise", "music", "sleep", "sweat
 export type Emote = (typeof EMOTES)[number];
 
 /** What the page, not the person, sends, plus what the agent sends. These do not count as being active. */
-const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch", "offer"];
+const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch", "offer", "page"];
 /** Seconds of silence after which the agent hears about it. After the last one it is left in peace. */
 const QUIET = [40, 120];
 
@@ -64,6 +70,7 @@ export interface WorldEvent {
     | "proposal_offered" | "proposal_accepted" | "proposal_refused" | "proposal_undone"
     | "origin_replayed" | "started_over" | "human_spoke" | "human_went_quiet"
     | "proposal_ignored" | "proposal_broke" | "proposal_retired" | "human_changed_character" | "human_changed_object"
+    | "human_turned_page" | "page_turned"
     | "treasure_found" | "goal_reached";
   [detail: string]: unknown;
 }
@@ -119,6 +126,12 @@ export function frame(strokes: Stroke[], size: number) {
     toPage: (q: Point): Point => [b.cx + (q[0] - size / 2) / k, b.cy + (q[1] - size / 2) / k],
   };
 }
+
+/** What belongs to a page and stays behind when it is turned. The rest, such as the character's looks, is shared. */
+const LEAF = [
+  "hero", "props", "drawn", "pan", "grow", "emote", "mood", "ideas", "on", "accepted", "refused", "nextOffer",
+  "mate", "trail", "egg", "bird", "cloud", "hopAt", "storm", "nextStorm",
+] as const;
 
 export const PEN = 6;
 /** The world is a loop of four landscapes. */
@@ -212,6 +225,13 @@ export class World {
 
   /** Objects in the order they were drawn, for the origin replay. */
   drawn: Drawn[] = [];
+  pages: Page[] = [{ scene: null, lines: [], kept: null }];
+  /** The open page. */
+  at = 0;
+  /** A page on its way: which one was open before, and since when. */
+  turn: { from: number; since: number } | null = null;
+  /** The agent's next page, waiting until the person has finished a line. */
+  private nextPage: Extract<Input, { type: "page" }> | null = null;
   origin: { n: number; total: number; rate: number; half?: boolean } | null = null;
   private lastActive = 0;
   private quietTold = 0;
@@ -238,7 +258,14 @@ export class World {
     for (const p of this.ideas) if (p instanceof ScriptIdea && this.on.has(p.id) && p.mods[key] !== undefined) return p.mods[key];
   }
   get dark() {
-    return this.wish("dark") ?? this.baseDark !== this.on.has("night");
+    return this.wish("dark") ?? (this.scene ? MOODS[this.scene.mood][2] : this.baseDark) !== this.on.has("night");
+  }
+  get scene() {
+    return this.pages[this.at].scene;
+  }
+  /** The character is not on this page. */
+  get away() {
+    return this.scene?.hero.doing === "away";
   }
   get nightFell() {
     return this.on.has("night") || !!this.wish("dark");
@@ -289,11 +316,15 @@ export class World {
       case "fresh": return this.fresh();
       case "talk":
         this.caption = { ...this.caption, sub: `You: ${i.text}` };
+        this.tell("human", i.text);
         this.onEvent({ type: "human_spoke", text: i.text });
         return;
       case "say":
-        this.caption = { title: i.line, sub: "", agent: true };
-        this.holdCaption = this.T + 7;
+        return this.speak(i.line);
+      case "leaf": return this.leaf(i.to);
+      case "page":
+        if (this.current || this.pending.length) this.nextPage = i;
+        else this.openPage(i);
         return;
       case "name": this.name = i.name; return;
       case "move_hero": return this.moveHero(i.move);
@@ -316,6 +347,105 @@ export class World {
     }
   }
 
+  private speak(line: string) {
+    this.caption = { title: line, sub: "", agent: true };
+    this.holdCaption = this.T + 7;
+    this.tell("agent", line);
+  }
+  /** Writes it in the book. */
+  private tell(who: "agent" | "human", text: string) {
+    const { lines } = this.pages[this.at];
+    if (this.mode !== "draw" && lines.length < 60) lines.push({ who, text });
+  }
+
+  // ---- pages
+
+  /** The world as it looks on another page. Only for drawing. */
+  seen(n: number): World {
+    const { kept } = this.pages[n];
+    if (n === this.at || !kept) return this;
+    return Object.assign(Object.create(this), kept, { at: n, mode: "live", offer: null, turn: null, pending: [], current: null, idle: null });
+  }
+
+  /** Puts the open page away and opens another. Offers without an answer come along. */
+  private goTo(n: number) {
+    this.flush();
+    if (this.offer instanceof ScriptIdea) this.offer.off(this);
+    this.closeTip();
+    const waiting = this.ideas.filter((p) => p instanceof ScriptIdea && !this.accepted.includes(p.id) && !this.refused.includes(p.id));
+    this.ideas = this.ideas.filter((p) => !waiting.includes(p));
+    const me = this as unknown as Record<string, unknown>, from = this.at;
+    this.pages[from].kept = Object.fromEntries(LEAF.map((k) => [k, me[k]]));
+    this.at = n;
+    this.turn = this.calm ? null : { from, since: this.T };
+    this.posing = 0;
+    const page = this.pages[n];
+    if (page.kept) {
+      Object.assign(this, page.kept);
+      page.kept = null;
+      this.reshape(); // the character may have changed meanwhile
+    } else {
+      this.props = [];
+      this.drawn = [];
+      this.pan = this.grow = this.hopAt = 0;
+      this.emote = this.mood = this.mate = this.egg = this.bird = this.cloud = this.storm = null;
+      this.trail = [];
+      this.ideas = [...IDEAS];
+      this.on = new Set();
+      this.accepted = [];
+      this.refused = [];
+      this.nextOffer = 5;
+      this.place();
+    }
+    this.ideas.push(...waiting);
+  }
+
+  /** Puts the character where the scene wants it. */
+  private place() {
+    const at = this.scene?.hero ?? { at: 35, size: 1, doing: "walk" as const }, x = (this.W * at.at) / 100, h = this.shaped();
+    this.hero = Object.assign(h, {
+      state: "live" as const, k: h.goal, x, y: this.G, face: at.at > 55 ? -1 : 1, act: at.doing === "away" ? ("stand" as const) : at.doing,
+    });
+  }
+
+  private leaf(to: number) {
+    if (this.mode !== "live" || this.origin || this.current || to === this.at || to < 0 || to > this.pages.length || to >= MOST_PAGES) return;
+    const blank = to === this.pages.length;
+    if (blank) this.pages.push({ scene: { mood: "day", sun: false, backdrop: [], hero: { at: 30, size: 1, doing: "walk" }, since: this.T }, lines: [], kept: null });
+    this.nextPage = null;
+    this.goTo(to);
+    this.announce(blank ? "A new page" : (this.pages[to].lines.find((l) => l.who === "agent")?.text ?? "Back here"), blank ? "Draw something on it, or say where we are." : "");
+    this.onEvent({ type: "human_turned_page", page: to + 1, of: this.pages.length, ...(blank && { empty: true }) });
+  }
+
+  private openPage({ text, scene, bring = [], here }: Extract<Input, { type: "page" }>) {
+    this.nextPage = null;
+    if (this.mode !== "live" || this.origin) return;
+    const backdrop = scene.backdrop.map((s) => ({ ...s, p: through(...s.p.map((q): Point => [q[0] * 10, q[1] * 10])).map((q): Point => [q[0] / 10, q[1] / 10]) }));
+    const drawn: Scene = { ...scene, backdrop, since: this.T + (here || this.calm ? 0 : TURN / 2) };
+    if (here) {
+      this.pages[this.at].scene = drawn;
+      this.pan = 0;
+      // Hats and followers stay on. Only the character may move.
+      const { act, ss } = this.hero!;
+      this.place();
+      this.hero!.ss.push(...ss.filter((s) => s.hat));
+      if (scene.hero.doing === "walk") this.hero!.act = act;
+    } else {
+      if (this.pages.length >= MOST_PAGES) return;
+      const along = this.ideas.filter((p) => bring.includes(p.id) && this.on.has(p.id));
+      this.pages.push({ scene: drawn, lines: [], kept: null });
+      this.goTo(this.pages.length - 1);
+      for (const p of along) {
+        if (p instanceof ScriptIdea) this.ideas.push(p.copy());
+        this.accepted.push(p.id);
+        this.switchOn(p.id);
+      }
+    }
+    this.speak(text);
+    this.onEvent({ type: "page_turned", page: this.at + 1, of: this.pages.length });
+  }
+
   /** A turning point, which replaces whatever is on the page. */
   private announce(title: string, sub = "") {
     this.caption = { title, sub };
@@ -336,7 +466,7 @@ export class World {
       if (!h.air) this.leap(h, 620, 60);
     } else {
       const before = this.mood?.before ?? h.act;
-      this.mood = move === "walk" ? null : { until: this.T + 6, before };
+      this.mood = move === "walk" || move === "stand" ? null : { until: this.T + 6, before };
       h.act = move;
     }
   }
@@ -368,7 +498,7 @@ export class World {
     figure.forEach(({ n }, i) => this.rigFix[n] && (fix[i] = this.rigFix[n]));
     const h = birth(this, figure.map((f) => f.s), false, fix);
     h.ss.forEach((s, i) => (s.n = figure[i].n));
-    h.goal *= this.size;
+    h.goal *= this.size * (this.scene?.hero.size ?? 1);
     return h;
   }
 
@@ -411,7 +541,7 @@ export class World {
 
   private stepTreasure() {
     const h = this.hero;
-    if (this.mode !== "live" || h?.state !== "live") return;
+    if (this.mode !== "live" || h?.state !== "live" || this.away) return;
     for (const o of this.props) {
       if (!o.treasure || o.vy || Math.abs(o.x - h.x) > (h.w * h.k + o.w) / 2 || h.y < o.y - o.h - 10) continue;
       this.props = this.props.filter((p) => p !== o);
@@ -427,6 +557,7 @@ export class World {
     this.W = W;
     this.H = H;
     this.G = H - (W < 560 ? 172 : Math.max(H * 0.2, 104));
+    for (const { kept } of this.pages) for (const o of (kept?.props ?? []) as Prop[]) if (!o.vy) o.y = this.G;
     for (const o of this.props) if (!o.vy) o.y = this.G;
   }
 
@@ -472,7 +603,7 @@ export class World {
       const [x, y] = s.p[0];
       this.tapped = s.p[0];
       if (
-        h?.state === "live" && !h.air && Math.abs(x - h.x) < (h.w * h.k) / 2 + 16 &&
+        h?.state === "live" && !this.away && !h.air && Math.abs(x - h.x) < (h.w * h.k) / 2 + 16 &&
         y > h.y - h.h * h.k - 20 && y < h.y + 16
       ) {
         this.leap(h, 620, 40, h.face * 7.6);
@@ -627,7 +758,7 @@ export class World {
     return x > B.x - m && x < B.r + m && y > B.y - m && y < B.b + m;
   }
   private touches(q: Point) {
-    return this.mode === "live" && this.hero?.state === "live" && !this.origin && this.inBody(q, 12);
+    return this.mode === "live" && this.hero?.state === "live" && !this.away && !this.origin && this.inBody(q, 12);
   }
   /** Eyes and buttons lie inside the character; tails and hats begin on one of its lines. */
   private belongs(s: Stroke) {
@@ -654,7 +785,7 @@ export class World {
     this.touchUps = { erased: 0, coloured: 0 };
   }
   private get still() {
-    return (!!this.current && this.onHero) || this.T < this.posing;
+    return (!!this.current && this.onHero) || this.T < this.posing || this.away;
   }
 
   /** Strokes drawn close together in time become one object. */
@@ -688,6 +819,12 @@ export class World {
   private fresh() {
     this.closeTip();
     for (const id of [...this.on]) this.switchOff(id);
+    this.pages.forEach((page, n) => {
+      if (page.kept) for (const p of page.kept.ideas as Idea[]) if (p instanceof ScriptIdea) p.off(this.seen(n));
+    });
+    this.pages = [{ scene: null, lines: [], kept: null }];
+    this.at = 0;
+    this.turn = this.nextPage = null;
     this.mate = null;
     this.ideas = [...IDEAS];
     this.stuck = this.posing = 0;
@@ -828,6 +965,8 @@ export class World {
   step(dt: number) {
     this.T += dt;
     this.runTimers();
+    if (this.turn && this.T - this.turn.since > TURN) this.turn = null;
+    if (this.nextPage && !this.current && !this.pending.length) this.openPage(this.nextPage);
     const live = this.mode === "live" && this.hero?.state === "live";
     if (live) {
       this.grow = this.calm ? 1 : Math.min(1, this.grow + dt * 1.2);
@@ -888,7 +1027,7 @@ export class World {
   private follow(dt: number) {
     if (!this.flowing) return;
     const h = this.hero!, W = this.W;
-    if (this.still) return;
+    if (this.still || this.scene) return;
     if (this.calm) {
       // No scrolling: jump to the next view at the edge.
       const half = (h.w * h.k) / 2;
@@ -901,7 +1040,7 @@ export class World {
   /** A dark cloud gathers ahead, one bolt lands, the character jumps, and the rumble follows the light. */
   private stepStorm(dt: number) {
     const h = this.hero;
-    if (this.mode !== "live" || !h || this.origin) {
+    if (this.mode !== "live" || !h || this.origin || this.scene) {
       this.storm = null;
       this.nextStorm = 3;
       return;
@@ -1010,9 +1149,9 @@ export class World {
       if (h.y >= G && h.vy > 0) Object.assign(h, { y: G, vy: 0, sq: 0.3, state: "live" });
       return;
     }
-    const panic = h.act === "panic", dance = h.act === "dance";
-    h.t += dt * (panic ? 22 : dance ? 9 : 8.5);
-    const speed = (this.wish("speed") ?? 1) * (dance ? 0 : 1) * (panic ? 330 : 95) * (0.6 + 0.4 * Math.min(1, (h.h * h.k) / 160));
+    const panic = h.act === "panic", dance = h.act === "dance", stand = h.act === "stand";
+    h.t += dt * (panic ? 22 : dance ? 9 : stand ? 2.5 : 8.5);
+    const speed = (this.wish("speed") ?? 1) * (dance || stand ? 0 : 1) * (panic ? 330 : 95) * (0.6 + 0.4 * Math.min(1, (h.h * h.k) / 160));
     if (h.air) {
       h.vy += gravity * dt;
       h.y += h.vy * dt;
@@ -1026,6 +1165,7 @@ export class World {
       h.bob = h.legs ? Math.abs(s) * h.h * h.k * 0.035 : hop * h.h * h.k * 0.2;
       if (!h.legs) h.sq = Math.max(h.sq, 0.16 * (1 - Math.min(1, hop * 3)));
       h.tilt = dance ? s * 0.2 : s * 0.035;
+      if (stand) Object.assign(h, { bob: 0, sq: 0.012 + s * 0.012, tilt: s * 0.01 });
       if (speed && this.on.has("float") && this.T > this.hopAt) {
         this.hopAt = this.T + 3.2;
         this.leap(h, 330, speed * 1.1);

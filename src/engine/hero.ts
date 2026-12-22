@@ -1,7 +1,7 @@
 import type { Point, Stroke } from "./geometry.ts";
 import { type Limb, rig, type Rig, type RigFix } from "./rig.ts";
 
-export type Act = "walk" | "dance" | "panic";
+export type Act = "walk" | "stand" | "dance" | "panic";
 
 export interface Hero extends Rig {
   x: number;
@@ -61,6 +61,7 @@ export function potato(x: number, y: number): Stroke[] {
 /** Angle of a limb. */
 function pose(e: Limb, h: Hero) {
   const s = Math.sin(h.t + e.ph), m = h.air ? "air" : h.act;
+  if (m === "stand" && e.kind !== "hair") return e.kind === "leg" ? 0 : s * 0.06;
   if (e.kind === "leg") return m === "air" ? (e.ph ? -0.5 : 0.5) : m === "dance" ? s * 0.3 : s * (m === "panic" ? 0.75 : 0.45);
   if (e.kind === "arm") {
     if (m === "air") return -e.side * 0.9;

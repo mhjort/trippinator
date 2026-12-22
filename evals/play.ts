@@ -1,5 +1,5 @@
 // Plays one session in Chrome against a running trip and prints what the agent did.
-// Usage: node evals/play.ts <folder of a running trip> <character> [long|ask|ideas]
+// Usage: node evals/play.ts <folder of a running trip> <character> [long|ask|ideas|book]
 // ideas answers every proposal, yes and no in turn, and keeps talking. TRIP_MINUTES sets how long (default 2.5).
 // ask makes five plain requests and takes a picture after each.
 // long adds a refusal, overlapping moves, an accepted idea and a silence. It takes about three minutes.
@@ -30,7 +30,7 @@ async function draw(sketch: Sketch) {
   if (folded) await tools.click();
   let colour = "";
   for (const [c, points] of sketch) {
-    if (c !== colour) await page.getByRole("button", { name: `${(colour = c)} pen` }).click();
+    if (c !== colour) await page.getByRole("button", { name: `${(colour = c)} pen`, exact: true }).click();
     await page.mouse.move(...points[0]);
     await page.mouse.down();
     for (const p of points.slice(1)) await page.mouse.move(...p);
@@ -68,6 +68,34 @@ if (mode === "ask")
     await page.keyboard.press("Enter");
     await done;
   }
+if (mode === "book") {
+  // Turns pages in every way: by words, by hand to an empty one, back and forth. Then plays on and reads the book.
+  const say = async (text: string) => { await page.getByRole("textbox").fill(text); await page.keyboard.press("Enter"); };
+  const steps: [string, () => Promise<void>][] = [
+    ["sea", () => say("let's go to the bottom of the sea")],
+    ["sea-object", () => draw(part.object)],
+    ["empty", () => page.getByRole("button", { name: "New page" }).click()],
+    ["back", () => page.getByRole("button", { name: "Previous page" }).click()],
+    ["secret", async () => { await page.keyboard.press("ArrowRight"); await say("somebody lives in the walls"); }],
+    ["later", () => say("many years later")],
+    ["end", () => say("how does it end?")],
+  ];
+  for (const [i, [name, act]] of steps.entries()) {
+    const done = answer(`book-${i + 1}-${name}`);
+    await act();
+    await done;
+    await page.waitForTimeout(2500);
+    await page.screenshot({ path: join(out, `book-${i + 1}-${name}-after.png`) });
+    const tag = page.getByRole("button", { name: "Do it", exact: true });
+    if (await tag.isVisible()) await tag.click();
+  }
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("button", { name: "Read the book" }).click();
+  const saving = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save" }).click();
+  await (await saving).saveAs(join(out, "book.html"));
+  console.log(`page errors ${JSON.stringify(errors)}`);
+}
 if (mode === "ideas") {
   const chat = ["she is late for something", "who lives under the ground here?", "I want a snail that follows us", "it smells of cinnamon", "somebody is lying", "we need music", "the sun knows her name", "what is behind the hill?",
     "make it bigger", "I miss the beginning", "give it a crown", "something is wrong with the sky", "is this a dream?", "tell me a secret", "where are we going?", "a train should come"];

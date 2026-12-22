@@ -33,7 +33,7 @@ function record(world: World): Tape {
 
 /** What shapes the world. Talk, answers and other proposals do not matter for a rehearsal. */
 const SHAPING: Input["type"][] = [
-  "resize", "theme", "down", "move", "up", "undo", "redo", "fill", "rub", "go", "act", "name", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal",
+  "resize", "theme", "down", "move", "up", "undo", "redo", "fill", "rub", "go", "act", "name", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "leaf", "page",
 ];
 
 /** The world as the log describes it, without the waiting in between. */

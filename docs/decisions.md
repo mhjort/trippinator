@@ -161,3 +161,29 @@ Known limits:
 - Drawing on a swinging limb uses the limb's resting place, so the line can land a little off.
 - A mouse has no pressure, and no real pen or tablet has been tried yet.
 - The rehearsal of a proposal shortens the waiting between moves, so changes made on a walking character may be missing from its hidden copy.
+
+## 8. Storybook
+
+**Check: two live books on Sonnet 5.6**, five pages each, with a scripted person. All pages were asked for in words or turned by hand, all showed the right place at a glance, and the lines after leafing back knew what had happened since. No page errors. Whether the agent turns the page unasked is still being checked.
+
+**One kind of trip, not two.** The person does not choose between a road and a book. Page one is the road. After it, `turn_page` opens places that the agent draws: colours from a list of twelve moods, a backdrop of up to 40 strokes that draws itself, and where the character stands, how large, or whether it is there at all. These pages do not scroll, and have no storms.
+
+- **What stays, what travels.** Objects, ideas, light, treasure and where the character stood belong to the page, and are as they were when somebody leafs back. The character's body, its name, the goal and the story are shared. The agent can bring ideas along (`bring`), as a fresh copy. Ideas without an answer follow by themselves.
+- **The person turns pages too**, with the lower corners or the arrow keys. Past the last page there is an empty one, and the agent decides where that is.
+- **A closed page stands still.** Keeping all pages running would cost time for things that nobody sees.
+- **The turn is one input in the log.** The other page opens at once, and the turning is only drawn: both pages, cut along a fold. So nothing has to wait for the animation, and the film can use it. With reduced motion there is no animation.
+- The agent's page turn waits until the person has finished a line.
+- **The book** (More, Read the book) shows every page as a picture with what was said there. Save makes one file that needs nothing else, and Print goes through the browser.
+
+Known limits:
+
+- "Watch its origin" replays only the open page.
+- The saved book uses the handwriting font only if the computer has it.
+
+## 9. The character plays by itself
+
+Decided by the author: this is a storyteller on autoplay. There is nothing to steer, also when it becomes a game. The person has two moves, drawing and talking, and what they draw and say is the game.
+
+- The buttons Walk, Dance and Panic are gone, and so is Stand. "Dance!" in the talk box does it. A tap still pokes the character, which is a joke and not a control.
+- The turning of pages stays: it chooses what to look at, not what the character does.
+- Milestone 4 in the plan was a playable level, built in stages. It is now a problem on the page that the person solves by drawing and talking.

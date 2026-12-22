@@ -83,3 +83,20 @@ export function through(...corners: Point[]): Point[] {
   }
   return out;
 }
+
+/** A round line through a few points (Catmull-Rom). When the last point is the first, it closes without a corner. */
+export function curve(points: Point[], steps = 5): Point[] {
+  const n = points.length;
+  if (n < 3) return points;
+  const closed = dist(points[0], points[n - 1]) < 0.01, at = (i: number) => (closed ? points[mod(i, n - 1)] : points[Math.max(0, Math.min(n - 1, i))]);
+  const out: Point[] = [points[0]];
+  for (let i = 0; i < n - 1; i++) {
+    const [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    for (let j = 1; j <= steps; j++) {
+      const t = j / steps;
+      const mix = (k: 0 | 1) => 0.5 * (2 * b[k] + (c[k] - a[k]) * t + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t * t + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * t ** 3);
+      out.push([Math.round(mix(0) * 100) / 100, Math.round(mix(1) * 100) / 100]);
+    }
+  }
+  return out;
+}

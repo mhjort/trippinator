@@ -1,6 +1,7 @@
 // Draws a world. Never changes it: the same world always gives the same picture.
 import { box, jitter, mod, oval, type Point, sharp, type Stroke } from "./geometry.ts";
 import { type Hero, posed } from "./hero.ts";
+import { fold, layout, MOODS, type Scene, SKETCH, TURN } from "./pages.ts";
 import { type Emote, LOOP, PEN, type World, ZONE } from "./world.ts";
 
 /** The part of a canvas context the engine uses. */
@@ -8,7 +9,11 @@ export type Pen = CanvasRenderingContext2D;
 
 const LIGHT = { paper: "rgb(255, 208, 46)", ink: "rgb(27, 25, 22)", ground: "rgb(242, 96, 60)" };
 const DARK = { paper: "rgb(28, 43, 102)", ink: "rgb(255, 242, 207)", ground: "rgb(201, 69, 43)" };
-export const palette = (w: World) => (w.dark ? DARK : LIGHT);
+/** A page has its own colours, unless night or day falls on it. */
+export function palette(w: World) {
+  const mood = w.scene && MOODS[w.scene.mood], plain = w.dark ? DARK : LIGHT;
+  return mood && mood[2] === w.dark ? { paper: mood[0], ink: plain.ink, ground: mood[1] } : plain;
+}
 
 /** Pen colours. Number 0 is ink, which follows the light. The person has the first four, the agent has all. */
 export const COLOURS = ["ink", "#d6213a", "#1769e0", "#ffffff", "#f5a800", "#2f9e4f", "#8a5a2b", "#f48fb1", "#1b1916"];
@@ -112,7 +117,7 @@ function drawSun(g: Pen, w: World) {
   if (w.dark && w.nightFell) return drawMoon(g, w);
   const { R, x, y } = w.sun(), turn = w.calm ? 0 : w.T * 0.15;
   const at = (t: number, r: number): Point => [x + Math.cos(t) * r, y + Math.sin(t) * r];
-  g.fillStyle = palette(w).ground;
+  g.fillStyle = w.scene ? LIGHT.ground : palette(w).ground;
   g.beginPath();
   g.arc(x + 2, y + 2, R, 0, 7);
   g.fill();
@@ -286,6 +291,7 @@ function drawLabels(g: Pen, w: World) {
     g.fillStyle = palette(w).ink;
     g.fillText(total ? `${text}  ${found}/${total}` : text, 20, w.W < 560 ? 175 : 150);
   }
+  if (w.away) return;
   if (w.name) {
     g.font = '24px "Patrick Hand", cursive';
     g.textAlign = "center";
@@ -303,15 +309,69 @@ function drawLabels(g: Pen, w: World) {
   }
 }
 
+/** The place of a composed page. A new one draws itself. */
+function drawScene(g: Pen, w: World, scene: Scene) {
+  const place = layout(w), total = scene.backdrop.reduce((n, s) => n + s.p.length, 0);
+  let n = w.calm ? total : ((w.T - scene.since) / SKETCH) * total;
+  const begun = scene.backdrop.flatMap((s): Stroke[] => {
+    const left = n;
+    n -= s.p.length;
+    return left <= 0 ? [] : [n >= 0 ? s : { ...s, f: false, p: s.p.slice(0, Math.ceil(left)) }];
+  });
+  g.save();
+  g.globalAlpha = 0.88; // it stays a little behind the story
+  drawStrokes(g, w, begun, 4.5, 500, (s) => s.p.map(place));
+  g.restore();
+}
+
 export function drawWorld(g: Pen, w: World) {
+  if (!w.turn) return drawPage(g, w);
+  const before = w.seen(w.turn.from), forward = w.at > w.turn.from, p = Math.min(1, (w.T - w.turn.since) / TURN);
+  // Leafing back is the same movement the other way round.
+  const [under, over] = forward ? [w, before] : [before, w], { flat, back } = fold(w.W, w.H, forward ? p : 1 - p);
+  const path = (P: Point[], dx = 0, dy = 0) => {
+    g.beginPath();
+    P.forEach((q, i) => (i ? g.lineTo(q[0] + dx, q[1] + dy) : g.moveTo(q[0] + dx, q[1] + dy)));
+    g.closePath();
+  };
+  drawPage(g, under);
+  if (flat.length > 2) {
+    g.save();
+    path(flat);
+    g.clip();
+    drawPage(g, over);
+    g.restore();
+  }
+  if (back.length < 3) return;
+  g.save();
+  for (const d of [26, 14, 6]) {
+    g.fillStyle = "#00000014";
+    path(back, d, d * 0.6);
+    g.fill();
+  }
+  g.fillStyle = palette(over).paper;
+  path(back);
+  g.fill();
+  g.fillStyle = over.dark ? "#ffffff2b" : "#ffffff8c";
+  g.fill();
+  g.restore();
+  line(g, over, sharp([...back, back[0]]), 0, 4, 560);
+}
+
+export function drawPage(g: Pen, w: World) {
   g.lineCap = g.lineJoin = "round";
   g.fillStyle = palette(w).paper;
   g.fillRect(0, 0, w.W, w.H);
-  drawSun(g, w);
-  const L = landscape(w);
-  drawScenery(g, w, L);
-  drawStorm(g, w);
-  drawGround(g, w, L.colour);
+  if (!w.scene || w.scene.sun) drawSun(g, w);
+  if (w.scene) {
+    drawGround(g, w, palette(w).ground);
+    drawScene(g, w, w.scene);
+  } else {
+    const L = landscape(w);
+    drawScenery(g, w, L);
+    drawStorm(g, w);
+    drawGround(g, w, L.colour);
+  }
   if (w.idle && !w.calm) drawHero(g, w, w.idle);
   if (w.mode === "draw") drawStrokes(g, w, w.strokes, PEN);
   if (w.mode === "origin") {
@@ -332,7 +392,7 @@ export function drawWorld(g: Pen, w: World) {
     drawStrokes(g, w, o.ss, PEN, 30);
     g.restore();
   }
-  if (w.hero && w.mode === "live") drawHero(g, w, w.hero);
+  if (w.hero && w.mode === "live" && !w.away) drawHero(g, w, w.hero);
   drawIdeas(g, w);
   drawLabels(g, w);
   drawStrokes(g, w, w.pending, PEN, 60);

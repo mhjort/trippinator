@@ -64,7 +64,7 @@ Send the agent moves, not strokes. A move is "finished a character", "drew an ob
 |---|---|---|
 | Under 1 s | Canvas code | Scribble stands up, object falls, proposal switches on |
 | About 5 to 15 s | Main agent | Names the character, adds a twist, corrects the rig |
-| Minutes | Background subagents | Proposals, game level, music, film |
+| Minutes | Background subagents | Proposals, music, film |
 
 ### Shared state
 
@@ -214,8 +214,17 @@ Add proposer subagents, testing, the queue and the sandbox.
 **Done when:** in a 10-minute session the agent offers at least four proposals, none break the page, every refusal leaves no trace, and the main agent answers while proposals are being written.
 
 ### 4. From story to game
-A builder subagent makes a small playable level in stages: grey boxes, then art, then sound.
-**Done when:** the grey version is playable within 60 seconds of the storyline, and answers given during the build show up in the result.
+The character always plays by itself. Nobody steers it, and there is no score and no losing. The person's moves are drawing and talking, and those make it a game.
+
+1. The agent sets a **problem** that belongs to the page: a river, a locked door, a hungry guard.
+2. The character goes to it, tries by itself, and fails in a funny way.
+3. The person draws or says something: a bridge, a bribe, "the guard is afraid of soup".
+4. The agent decides what it is and gives it a **use**: stand on, climb, open, carry, scare or feed. The character goes and uses it.
+5. It works, or half works, with a consequence. A strange answer that fits the story beats a sensible one. Solving the problem turns the page.
+
+Needed in the engine: objects with a use, a character that goes to a thing and uses it, and obstacles that stop it until something changes.
+
+**Done when:** in five sessions with different drawings, each has at least two problems that are solved by something drawn and one by something said; the character starts using a drawn answer within 15 seconds; and at least one odd answer works in a way that nobody planned.
 
 ### 5. The documentary
 **Done when:** three very different sessions produce films with clearly different tones, and each film shows the original drawing, one failure and one refused idea.

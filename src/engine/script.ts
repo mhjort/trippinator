@@ -61,10 +61,10 @@ const strokes = (v: unknown): Stroke[] => {
 export function view(w: World) {
   const h = w.hero!, round = (n: number) => Math.round(n * 100) / 100;
   return JSON.stringify({
-    t: round(w.T), W: w.W, H: w.H, G: w.G, pan: round(w.pan), dark: w.dark, tap: w.tapped, pen: w.current?.p.at(-1) ?? null,
+    t: round(w.T), W: w.W, H: w.H, G: w.G, pan: round(w.pan), dark: w.dark, still: !!w.scene, tap: w.tapped, pen: w.current?.p.at(-1) ?? null,
     hero: {
       name: w.name, x: round(h.x), y: round(h.y), w: round(h.w * h.k), h: round(h.h * h.k), top: round(h.y - h.h * h.k),
-      face: h.face, act: h.act, air: h.air,
+      face: h.face, act: h.act, air: h.air, away: w.away,
     },
     sun: w.sun(),
     things: w.props.slice(0, 20).map((o) => ({ x: round(o.x), y: round(o.y), w: round(o.w), h: round(o.h) })),
@@ -85,6 +85,11 @@ export class ScriptIdea implements Idea {
     this.id = proposal.id;
     this.text = proposal.pitch;
     this.#proposal = proposal;
+  }
+
+  /** The same idea, new, for another page. */
+  copy() {
+    return new ScriptIdea(this.#proposal);
   }
 
   pitch() {
@@ -139,7 +144,7 @@ export class ScriptIdea implements Idea {
       case "jump": return w.push("jump", number(value ?? 1, "jump", 0.2, 2));
       case "turn": return w.push("turn");
       case "act":
-        if (!["walk", "dance", "panic"].includes(value)) throw new Error(`unknown act ${value}`);
+        if (!["walk", "stand", "dance", "panic"].includes(value)) throw new Error(`unknown act ${value}`);
         return w.push(value as Act);
       case "emote":
         if (!EMOTES.includes(value)) throw new Error(`unknown emote ${value}; use one of ${EMOTES.join(", ")}`);

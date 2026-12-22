@@ -66,12 +66,13 @@ One JavaScript object. `me` is your own memory, empty at the start. Everything i
 **world, to read**
 - `t` seconds, `W`, `H`, `G` (y of the ground), `dark`, `sun {x, y, R}`.
 - `hero {x, y, w, h, top, face, act, air, name}`: x is its middle, y its feet, top its head, face 1 for right or -1 for left. It is usually near the middle and about 250 tall, and the landscape scrolls past it.
+- `still`: true on a drawn page of the storybook. The view does not scroll there, and the character walks to and fro between the edges, or stands. `hero.away`: it is not on this page.
 - `things [{x, y, w, h}]`: objects on the ground. `tap [x, y]` or null: the human just tapped here. `pen [x, y]` or null: where they are drawing.
 - `placeAt(screenX)` gives a fixed spot in the landscape, and `screenX(place)` tells where that spot is now. **Use these for anything that stands on the ground**, or it will slide along with the view.
 
 **world, to change** (in `start` and `step` only)
 - While it is on: `gravity(0.1 to 3)`, `speed(0 to 4)`, `size(0.3 to 2)`, `dark(true or false)`. 1 is normal. Call again to change, for example back to 1.
-- Moments: `jump(power)`, `turn()`, `act("walk" | "dance" | "panic")`, `emote("heart" | "question" | "surprise" | "music" | "sleep" | "sweat" | "anger")`, `say("a few words")`. Do these at moments, not in every step.
+- Moments: `jump(power)`, `turn()`, `act("walk" | "stand" | "dance" | "panic")`, `emote("heart" | "question" | "surprise" | "music" | "sleep" | "sweat" | "anger")`, `say("a few words")`. Do these at moments, not in every step.
 - `drop([{ colour, fill, points }], { x, size })`: a real object that falls and gets jumped over. Points from 0 to 100, with 100 at the ground.
 
 You do not clean up. Everything you changed is undone when the idea is switched off.
@@ -81,6 +82,7 @@ You do not clean up. Everything you changed is undone when the idea is switched 
 - It is **visible at once** and recognisable at a glance. Things under 40 pixels are missed. Give creatures eyes.
 - It **moves**, and it reacts to the character: follows, flees, waits, stares, bumps, hides. Best of all, it also reacts to a tap.
 - It keeps going without getting dull or in the way. Do not cover the character or the text at the top (y under 130). Buttons cover everything below `world.H - 80`, so underground scenes belong between `world.G` and there.
+- It **belongs to the page** that is open, and stays there when the page is turned. Use the place that is drawn on it.
 - It **shares the stage** with up to four other ideas. Look at where they are, and find a free spot.
 - No randomness trouble: `Math.random()` is there and repeatable. There is no clock but `world.t`, no network, and no page.
 - Keep a frame under about 60 lines. Slow code is rejected.

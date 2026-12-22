@@ -1,11 +1,11 @@
 import type { Point } from "../engine/geometry.ts";
 import { drawPicture, pictureSize, summary, type View } from "../engine/picture.ts";
-import { drawWorld } from "../engine/render.ts";
+import { drawPage, drawWorld } from "../engine/render.ts";
 import { Session, STEP } from "../engine/session.ts";
 import type { Sandbox } from "../engine/script.ts";
 import type { Input } from "../engine/world.ts";
 import { Link } from "./link.ts";
-import { rumble } from "./sound.ts";
+import { rumble, rustle } from "./sound.ts";
 
 const media = (query: string) => matchMedia(`(prefers-${query})`);
 
@@ -87,18 +87,35 @@ export class Trip {
     return { png, summary: null };
   }
 
+  /** Every page as a picture with its story. */
+  async book() {
+    const w = this.session.world, width = 1200, height = Math.round((width * w.H) / w.W);
+    return Promise.all(
+      w.pages.map(async ({ lines }, n) => {
+        const page = w.seen(n);
+        const png = await toPng([width, height], (g) => {
+          g.scale(width / w.W, width / w.W);
+          drawPage(g, page);
+        });
+        return { picture: `data:image/png;base64,${png}`, lines: [...lines], dark: page.dark };
+      }),
+    );
+  }
+
   // ---- what React needs to know
 
   private look() {
     const w = this.session.world;
     return {
       mode: w.mode, caption: w.caption, tip: w.tip, dark: w.dark,
-      act: w.hero?.act ?? null, drawing: !!w.current, empty: !w.strokes.length, canUndo: w.canUndo, canRedo: w.canRedo,
+      drawing: !!w.current, empty: !w.strokes.length, canUndo: w.canUndo, canRedo: w.canRedo,
+      page: w.at, pages: w.pages.length, turning: !!w.turn, name: w.name,
     };
   }
   private refresh() {
     const view = this.look(), key = JSON.stringify(view);
     if (key === this.viewKey) return;
+    if (view.turning && !this.view?.turning) rustle();
     this.view = view;
     this.viewKey = key;
     for (const f of this.listeners) f();

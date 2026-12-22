@@ -27,7 +27,8 @@ export function summary(w: World) {
     objects: w.props.length,
     switched_on: [...w.on],
     on_offer: w.offer?.pitch(w) ?? null,
-    place: land,
+    page: `${w.at + 1} of ${w.pages.length}`,
+    place: w.scene ? (w.scene.backdrop.length ? `a drawn page, ${w.scene.mood}` : "an empty page") : land,
     dark: w.dark,
   };
 }

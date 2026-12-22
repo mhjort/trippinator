@@ -95,10 +95,44 @@ test("draw, come alive, hear the agent, lose the connection, and replay it all",
     await page.waitForTimeout(200);
     assert(await ink() > 200, "the text should be light at night");
 
+    // A new page: turn it, leaf back with the key, and read the book.
+    await call("change_world", { switch_off: ["night"] });
+    const at = () => page.evaluate(() => (window as any).trip.session.world.at);
+    const hut = [{ colour: "brown", filled: true, points: [[60, 56], [60, 36], [84, 36], [84, 56], [60, 56]] }, { points: [[56, 37], [72, 22], [88, 37]], width: 2 }];
+    assert.equal(await call("turn_page", { text: "Kevin has rented a hut at the bottom of the sea.", mood: "sea", backdrop: hut, character: { at: 30, size: 0.6 }, bring: ["p1"] }), "turned");
+    await page.waitForTimeout(550);
+    await shot("page-1-turning");
+    await title("Kevin has rented a hut");
+    await page.waitForTimeout(2600);
+    await shot("page-2-turned");
+    assert.equal(await at(), 1);
+    await page.keyboard.press("ArrowLeft");
+    assert.match(await call("wait_for_move"), /kind=human_turned_page page=1 of=2/);
+    await page.waitForTimeout(500);
+    await shot("page-3-back");
+    await page.getByRole("button", { name: "Next page" }).click();
+    assert.equal(await at(), 1);
+    assert.match(await call("wait_for_move"), /page=2 of=2/);
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("button", { name: "Read the book" }).click();
+    const book = page.getByRole("dialog", { name: "The book of Kevin" });
+    await book.waitFor();
+    assert.equal(await book.getByRole("img").count(), 2);
+    assert(await book.getByRole("img").evaluateAll((all) => all.every((i) => (i as HTMLImageElement).naturalWidth === 1200)));
+    await page.waitForTimeout(200);
+    await shot("page-4-book");
+    const saving = page.waitForEvent("download");
+    await book.getByRole("button", { name: "Save" }).click();
+    const saved = await saving, text = readFileSync(await saved.path(), "utf8");
+    assert.equal(saved.suggestedFilename(), "The book of Kevin.html");
+    assert(text.includes("rented a hut") && text.includes("data:image/png") && !text.includes("<script") && !text.includes("token="));
+    if (shots) await page.pdf({ path: join(shots, "book.pdf"), landscape: true }).catch(() => {});
+    await book.getByRole("button", { name: "Close" }).click();
+
     // Drop the connection. Things drawn meanwhile must still reach the log.
     await page.evaluate(() => (window as any).trip.link.socket.close());
-    await page.getByRole("button", { name: "More" }).click();
-    await page.getByRole("button", { name: "Dance" }).click();
+    await page.getByRole("textbox", { name: "Say something" }).fill("is anybody there?");
+    await page.keyboard.press("Enter");
     await page.waitForTimeout(2000);
     assert.equal(sockets.length, 2, "it should have reconnected");
     await shot("5-dance");
@@ -119,6 +153,7 @@ test("draw, come alive, hear the agent, lose the connection, and replay it all",
     const [run] = readRuns(file);
     assert.deepEqual(run.map((e) => e.n), run.map((_, i) => i), "every entry, once, in order");
     const upToLive = run.slice(0, run.findLastIndex((e) => e.tick === live.tick && e.kind === "tick") + 1);
+    assert(run.some((e) => e.kind === "input" && e.input.type === "talk" && e.input.text === "is anybody there?"), "words said while offline arrive later");
     const a = fingerprint(upToLive), b = fingerprint(upToLive);
     assert.equal(a.hash, b.hash);
     assert.equal(a.session.tick, live.tick);
