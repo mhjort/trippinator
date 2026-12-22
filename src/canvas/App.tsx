@@ -180,8 +180,7 @@ export function App({ trip }: { trip: Trip }) {
   const view = useSyncExternalStore(trip.subscribe, trip.snapshot);
   const { mode, caption, tip } = view;
   const [tool, setTool] = useState<Tool>({ kind: "pen", colour: 0, size: 1, smooth: false, mirror: false });
-  const [open, setOpen] = useState(roomy), [more, setMore] = useState(false), [book, setBook] = useState<Leaves | null>(null), [others, setOthers] = useState<Others | null>(null), [asked, setAsked] = useState(false);
-  useEffect(() => { if (view.premiere) setAsked(false); }, [view.premiere]);
+  const [open, setOpen] = useState(roomy), [more, setMore] = useState(false), [book, setBook] = useState<Leaves | null>(null), [others, setOthers] = useState<Others | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null), held = useRef(tool);
   held.current = tool;
   /** Picking a colour while erasing means that you want to draw again. */
@@ -265,6 +264,15 @@ export function App({ trip }: { trip: Trip }) {
           </button>
         </>
       )}
+      {view.filming === "failed" && !trip.premiere && (
+        <aside role="status" className="settled news">
+          The film didn't work out this time. Your story is safe.
+          <div>
+            <button className="strong" onClick={trip.askForFilm}>Try again</button>
+            <button onClick={trip.forgetFilm}>Never mind</button>
+          </div>
+        </aside>
+      )}
       {trip.premiere && <Cinema premiere={trip.premiere} sandbox={trip.sandbox} onVerdict={trip.tellAboutFilm} onClose={trip.leaveCinema} />}
       {others && <Versions all={others} onPick={trip.openVersion} onClose={() => setOthers(null)} />}
       {book && <Book name={view.name} pages={book} onClose={() => setBook(null)} />}
@@ -279,7 +287,8 @@ export function App({ trip }: { trip: Trip }) {
               <div role="group" aria-label="More">
                 {mode === "live" && <button onClick={pick(async () => setBook(await trip.book()))}>Read the book</button>}
                 {view.versions > 0 && mode === "live" && <button onClick={pick(async () => setOthers(await trip.versions()))}>What else happened ({view.versions})</button>}
-                {mode === "live" && trip.hasAgent && !asked && <button onClick={pick(() => (setAsked(true), trip.tellAboutFilm({ what: "wanted" })))}>Make a film of it</button>}
+                {mode === "live" && trip.hasAgent && <button disabled={view.filming === "making"} onClick={pick(trip.askForFilm)}>{view.filming === "making" ? "The film is being made…" : view.hasFilm ? "Make another film" : "Make a film of it"}</button>}
+                {view.hasFilm && <button onClick={pick(trip.watchFilm)}>Watch the film</button>}
                 {mode === "live" && <button onClick={pick(() => trip.input({ type: "origin" }))}>Watch its origin</button>}
                 <hr />
                 <button onClick={pick(() => trip.input({ type: "fresh" }))}>Start over</button>

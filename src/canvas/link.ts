@@ -8,6 +8,7 @@ export interface Requests {
   do(input: Input): void;
   /** A film to show, or only to look at: one picture of every scene. */
   film(premiere: Premiere): void;
+  noFilm(): void;
   sheet(premiere: Premiere): Promise<string>;
   look(want: { view: View } | { tapes: [string, ...unknown[]][][]; size: [number, number] }): Promise<{ png: string; summary: unknown }>;
 }
@@ -52,6 +53,7 @@ export class Link {
       const message = JSON.parse(data);
       if (message.type === "do") for (const input of message.inputs) this.requests.do(input);
       if (message.type === "film") this.requests.film(message);
+      if (message.type === "no_film") this.requests.noFilm();
       if (message.type === "sheet") {
         const png = await this.requests.sheet(message).catch((e) => (console.error(e), ""));
         socket.send(JSON.stringify({ type: "picture", id: message.id, png, summary: null }));

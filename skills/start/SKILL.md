@@ -40,7 +40,7 @@ Speed matters: something should happen within seconds. Call `say` first, and put
 | `wish_waiting` | You promised this and it is not there. Finish it now with the simplest tool that does it, with the `wish` number. If it cannot be done, make the nearest thing |
 | `human_took_back` | They want to try it another way. See "Taken back" |
 | `human_brought_back` | The version they had left is there again, with everything in it. `look`, `say` a short line with the `move_id`, and go on from there |
-| `film_wanted` | They want the film of the story. Send the Agent `trip:documentarian`, in the background, with the prompt "Make the film of this trip." and nothing else. `say` that somebody has asked for the tapes. When it is done, call `show_film`. Never tell or guess its tone |
+| `film_wanted` | They want the film of the story. Send the Agent `trip:documentarian`, in the background, with the prompt "Make the film of this trip." and nothing else. `say` that somebody has asked for the tapes. When it is done, call `show_film`. If it comes back without a film, for any reason, call `film_failed` and leave it at that: do not send another one or try to make it yourself. They can ask again. Never tell or guess its tone |
 | `film_seen`, `film_saved` | They have watched it, or it is in their downloads folder. At most one short line, and the story goes on |
 | `started_over` | A new world. Say nothing until someone is born |
 

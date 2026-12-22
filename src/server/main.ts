@@ -692,7 +692,7 @@ mcp.registerTool(
   },
   async () => {
     const found = findReels();
-    [reels, reelsDir] = [found.entries, found.dir];
+    [reels, reelsDir, film] = [found.entries, found.dir, null]; // an older film must not be shown for the new one
     return text(material(reels, found.lines));
   },
 );
@@ -757,6 +757,20 @@ mcp.registerTool(
     openPage().send(JSON.stringify({ type: "film", film: film.film, entries: film.entries }));
     record({ kind: "film", author: "agent", length: Math.round(filmLength(film.film)) });
     return text("the cinema is open");
+  },
+);
+
+mcp.registerTool(
+  "film_failed",
+  {
+    _meta,
+    description: "When the documentarian came back without a film, for whatever reason: tell the human on the canvas. They decide whether to ask again.",
+    inputSchema: z.strictObject({}),
+  },
+  async () => {
+    openPage().send(JSON.stringify({ type: "no_film" }));
+    record({ kind: "film_failed", author: "agent" });
+    return text("the human knows");
   },
 );
 

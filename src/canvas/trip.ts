@@ -31,6 +31,9 @@ export interface Tool {
   mirror: boolean;
 }
 
+/** How long a film may take before the page stops waiting for it, in ms. */
+const FILM_PATIENCE = 6 * 60_000;
+
 /** How long the world waits for one more stroke, and for one after a new colour or tool was picked, in ms. */
 const REST = 1100, REST_AFTER_TOOL = 2500;
 
@@ -41,7 +44,8 @@ interface Mark { at: number; what: string; kind: Input["type"] }
 export class Trip {
   readonly session: Session;
   private link = new Link({ do: (input) => this.input(input, "agent"), look: (want) => ("view" in want ? this.picture(want.view) : this.paint(want.tapes, want.size)),
-    film: (premiere) => { this.premiere = premiere; this.refresh(); },
+    film: (premiere) => { this.premiere = this.lastFilm = premiere; this.setFilming(null); },
+    noFilm: () => this.setFilming("failed"),
     sheet: async ({ film, entries }) => {
       const across = 3, wide = 512, rows = Math.ceil(film.scenes.length / across);
       await document.fonts.ready;
@@ -50,8 +54,25 @@ export class Trip {
   });
   /** The film that is shown. The story waits meanwhile. */
   premiere: Premiere | null = null;
+  /** To watch it later, or once more. */
+  lastFilm: Premiere | null = null;
+  private filming: "making" | "failed" | null = null;
+  private patience = 0;
+  private setFilming(now: Trip["filming"]) {
+    clearTimeout(this.patience);
+    this.filming = now;
+    // If nobody ever answers, the person can still ask again.
+    if (now === "making") this.patience = window.setTimeout(() => this.setFilming("failed"), FILM_PATIENCE);
+    this.refresh();
+  }
+  askForFilm = () => {
+    this.link.tell({ what: "wanted" });
+    this.setFilming("making");
+  };
+  forgetFilm = () => this.setFilming(null);
+  watchFilm = () => { this.premiere = this.lastFilm; this.refresh(); };
   leaveCinema = () => { this.premiere = null; this.refresh(); };
-  tellAboutFilm = (verdict: Verdict | { what: "wanted" }) => this.link.tell(verdict);
+  tellAboutFilm = (verdict: Verdict) => this.link.tell(verdict);
   readonly hasAgent = Link.hasServer();
   private listeners = new Set<() => void>();
   private view!: ReturnType<Trip["look"]>;
@@ -251,7 +272,7 @@ export class Trip {
   private look() {
     const w = this.session.world;
     return {
-      premiere: this.premiere?.film.title ?? null, mode: w.mode, caption: w.caption, tip: w.tip, dark: w.dark, halo: w.scene ? palette(w).paper : null,
+      premiere: this.premiere?.film.title ?? null, filming: this.filming, hasFilm: !!this.lastFilm, mode: w.mode, caption: w.caption, tip: w.tip, dark: w.dark, halo: w.scene ? palette(w).paper : null,
       drawing: !!w.current, empty: !w.strokes.length,
       canUndo: (w.mode === "draw" && w.canUndo) || this.marks.length > 0, canRedo: (w.mode === "draw" && w.canRedo) || this.left.length > 0,
       last: w.mode === "draw" && w.canUndo ? null : (this.marks.at(-1)?.what ?? null),

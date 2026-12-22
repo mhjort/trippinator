@@ -300,4 +300,6 @@ The drawing may be a person, an animal, a car, a ship, something that flies, a s
 
 Captions on drawn pages have paper around the letters, because the agent does draw behind them, whatever it is told.
 
-**Still open.** In the first three live sessions one film was made, in 40 seconds. In the other two a safety classifier stopped the documentarian after it had read the material, without saying why. Milestone 5 is not done until three different sessions have their films. When a film fails, the menu does not offer another one yet; `/trip:film` does.
+**Still open.** In the first three live sessions one film was made, in 40 seconds. In the other two a safety classifier stopped the documentarian after it had read the material, without saying why. Milestone 5 is not done until three different sessions have their films.
+
+**When there is no film**, the agent says so with `film_failed`, and the page asks the person whether to try again. The agent never tries again by itself, since a refusal may have a reason. If no answer comes at all, the page stops waiting after six minutes. A finished film stays in the menu, so "Later" is not "never".

@@ -34,6 +34,17 @@ test("the person asks for a film, watches it, cuts it, adds a line and saves it"
     await button("Make a film of it").click();
     assert.match(await call("wait_for_move"), /kind=film_wanted/);
 
+    // It does not work out, and they ask again.
+    await button("More").click();
+    assert(await button("The film is being made…").isDisabled());
+    await button("More").click();
+    await call("film_failed");
+    await page.getByText("The film didn't work out this time").waitFor();
+    if (shots) await page.screenshot({ path: join(shots, "film-0-failed.png") });
+    await button("Try again").click();
+    assert.equal(await page.getByText("The film didn't work out").count(), 0);
+    assert.match(await call("wait_for_move"), /kind=film_wanted/);
+
     const born = /#(\d+) \S+ character_born/.exec(await call("film_material"))![1];
     const scenes = [
       { kind: "title", text: "Late" }, { kind: "drawing", seconds: 12, lines: ["Nobody asked for him."] }, { kind: "clip", at: +born, before: -2, seconds: 14, shot: "push_in", lines: ["He had one job."] },
@@ -47,7 +58,13 @@ test("the person asks for a film, watches it, cuts it, adds a line and saves it"
 
     await page.getByRole("heading", { name: "Your film is ready" }).waitFor();
     assert(!(await page.locator(".cinema").innerText()).includes("study"), "the title is a surprise");
-    const tick = () => page.evaluate(() => (window as any).trip.session.tick), still = await tick();
+    const tick = () => page.evaluate(() => (window as any).trip.session.tick);
+    // Later is not never.
+    await button("Later").click();
+    await button("More").click();
+    assert(await button("Make another film").isEnabled());
+    await button("Watch the film").click();
+    const still = await tick();
     await button("Play it").click();
     await page.waitForTimeout(5000);
     if (shots) await page.screenshot({ path: join(shots, "film-1-playing.png") });
@@ -74,6 +91,9 @@ test("the person asks for a film, watches it, cuts it, adds a line and saves it"
     await button("Back to the story").click();
     await page.waitForTimeout(400);
     assert(await tick() > still + 10, "the story goes on");
+    // A new attempt must not end with the old film.
+    await call("film_material");
+    assert.match(await call("show_film"), /no film yet/);
     const folder = join(dir, ".trip", readdirSync(join(dir, ".trip")).find((f) => f.startsWith("2"))!);
     for (const f of ["film.json", "treatment.md", "film.png"]) assert(existsSync(join(folder, f)), f);
     assert.deepEqual(problems, []);

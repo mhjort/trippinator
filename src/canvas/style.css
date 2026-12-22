@@ -98,6 +98,8 @@ aside { pointer-events: none; }
 aside button { pointer-events: auto; }
 aside { position: absolute; width: max-content; max-width: min(250px, 80vw); transform: translate(-50%, -50%) rotate(-1.5deg); padding: 9px 12px 11px; background: var(--button); border: 2.5px dashed var(--ink); border-radius: 16px 20px 14px 22px; text-align: center; line-height: 1.2; }
 aside.settled { border-style: solid; }
+/* News that belong to no place on the page: above the row at the bottom. */
+aside.news { right: 84px; bottom: 84px; max-width: min(300px, calc(100vw - 108px)); text-wrap: balance; transform: rotate(-.6deg); }
 aside div { display: flex; gap: 8px; justify-content: center; margin-top: 7px; }
 
 @media (prefers-reduced-motion: reduce) { button { transform: none !important; } }
