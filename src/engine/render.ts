@@ -1,0 +1,284 @@
+// Draws a world. Never changes it: the same world always gives the same picture.
+import { jitter, mod, type Point, sharp } from "./geometry.ts";
+import type { Hero } from "./hero.ts";
+import type { Limb } from "./rig.ts";
+import { LOOP, PEN, type World, ZONE } from "./world.ts";
+
+/** The part of a canvas context the engine uses. */
+export type Pen = CanvasRenderingContext2D;
+
+const LIGHT = { paper: "rgb(255, 208, 46)", ink: "rgb(27, 25, 22)", ground: "rgb(242, 96, 60)" };
+const DARK = { paper: "rgb(28, 43, 102)", ink: "rgb(255, 242, 207)", ground: "rgb(201, 69, 43)" };
+export const palette = (w: World) => (w.dark ? DARK : LIGHT);
+
+/** Pen colours. Number 0 is ink, which follows the light. */
+export const COLOURS = ["ink", "#d6213a", "#1769e0", "#ffffff"];
+
+/** A hand-drawn line that shivers a little, seven times a second. */
+export function line(g: Pen, w: World, P: Point[], c: number, width: number, seed = 0) {
+  if (!P.length) return;
+  const f = w.calm ? 0 : (Math.floor(w.T * 7) % 3) + 1;
+  const shaky = (q: Point, i: number): Point => [
+    q[0] + jitter(i + seed * 7, f) * 1.4,
+    q[1] + jitter(i + seed * 7, f + 9) * 1.4,
+  ];
+  g.strokeStyle = c ? COLOURS[c] : palette(w).ink;
+  g.lineWidth = width;
+  g.beginPath();
+  g.moveTo(...shaky(P[0], 0));
+  const last = P.at(-1)!;
+  if (P.length < 3) g.lineTo(last[0] + 0.1, last[1]);
+  for (let i = 1; i < P.length - 1; i++) {
+    const b = shaky(P[i], i), d = shaky(P[i + 1], i + 1);
+    g.quadraticCurveTo(b[0], b[1], (b[0] + d[0]) / 2, (b[1] + d[1]) / 2);
+  }
+  if (P.length > 2) g.lineTo(last[0], last[1]);
+  g.stroke();
+}
+export const thinLine = (g: Pen, w: World, P: Point[], c: number, seed: number) => line(g, w, P, c, PEN * 0.75, seed);
+
+function fillShape(g: Pen, P: Point[]) {
+  g.beginPath();
+  for (const p of P) g.lineTo(p[0], p[1]);
+  g.fill();
+}
+
+/** Angle of a limb. */
+function pose(e: Limb, h: Hero) {
+  const s = Math.sin(h.t + e.ph), m = h.air ? "air" : h.act;
+  if (e.kind === "leg") return m === "air" ? (e.ph ? -0.5 : 0.5) : m === "dance" ? s * 0.3 : s * (m === "panic" ? 0.75 : 0.45);
+  if (e.kind === "arm") {
+    if (m === "air") return -e.side * 0.9;
+    if (m === "dance") return -e.side * 0.6 + Math.sin(h.t * 2 + e.ph) * 0.5;
+    if (m === "panic") return -e.side * 0.9 + Math.sin(h.t * 2 + e.ph) * 0.6;
+    return s * 0.35;
+  }
+  return Math.sin(h.t * 1.3) * 0.14;
+}
+
+export function drawHero(g: Pen, w: World, h: Hero) {
+  const live = h.state === "live";
+  g.save();
+  g.translate(h.x, h.y);
+  if (live) {
+    const lift = w.G - h.y;
+    g.fillStyle = "#0003";
+    g.beginPath();
+    g.ellipse(0, lift + 5, (h.w * h.k * 0.42) / (1 + lift / 200), 6, 0, 0, 7);
+    g.fill();
+  }
+  g.translate(h.dx, -h.bob);
+  g.rotate(h.tilt);
+  g.scale(h.k * h.face * (1 + h.sq), h.k * (1 - h.sq));
+  h.ss.forEach((s, n) => {
+    const points = !s.seg.length ? s.p : s.p.map((q, i): Point => {
+      const e = s.seg.find((e) => i <= e.to) || s.seg[0];
+      const r = live ? pose(e, h) : h.twitch * Math.sin(w.T * 40 + n);
+      const c = Math.cos(r), d = Math.sin(r), x = q[0] - e.x, y = q[1] - e.y;
+      return [e.x + x * c - y * d, e.y + x * d + y * c];
+    });
+    line(g, w, points, s.c, PEN / Math.sqrt(h.k), n);
+  });
+  g.restore();
+}
+
+export function drawMoon(g: Pen, w: World) {
+  const { R, x, y } = w.sun();
+  const outer = Array.from({ length: 15 }, (_, i): Point => {
+    const t = 0.9 + (i / 14) * 4.48;
+    return [x + Math.cos(t) * R, y + Math.sin(t) * R];
+  });
+  const inner = Array.from({ length: 9 }, (_, i): Point => {
+    const t = -0.9 + (i / 8) * 1.8;
+    return [x + R * 1.0 - Math.cos(t) * R * 0.95, y + Math.sin(t) * R * 0.78];
+  });
+  thinLine(g, w, [...outer, ...inner], 0, 230);
+}
+
+function drawSun(g: Pen, w: World) {
+  if (w.on.has("night") && w.dark) return drawMoon(g, w);
+  const { R, x, y } = w.sun(), turn = w.calm ? 0 : w.T * 0.15;
+  const at = (t: number, r: number): Point => [x + Math.cos(t) * r, y + Math.sin(t) * r];
+  g.fillStyle = palette(w).ground;
+  g.beginPath();
+  g.arc(x + 2, y + 2, R, 0, 7);
+  g.fill();
+  thinLine(g, w, Array.from({ length: 25 }, (_, i) => at((i / 24) * 6.283, R * (1 + 0.03 * Math.sin(i * 2)))), 0, 200);
+  for (let i = 0; i < 9; i++) {
+    const t = turn + (i / 9) * 6.283;
+    thinLine(g, w, [at(t, R * 1.35), at(t + 0.03, R * 1.55), at(t, R * (i % 2 ? 1.75 : 1.95))], 0, 210 + i);
+  }
+}
+
+export function drawCloud(g: Pen, w: World, x: number, y: number, wet = false, tone = "#fff9") {
+  const P: Point[] = [[-34, 11], [-42, 0], [-29, -11], [-19, -25], [3, -28], [14, -15], [32, -13], [41, 2], [31, 12], [-34, 11]];
+  if (wet)
+    for (let i = 0; i < 9; i++) {
+      const u = mod(w.T * 1.7 + i * 0.37, 1), px = x - 30 + i * 7.5, py = y + 18 + u * (w.G - y - 30);
+      line(g, w, [[px, py], [px - 1, py + 11]], 2, 3, 250 + i);
+    }
+  const moved = P.map((p): Point => [x + p[0], y + p[1]]);
+  g.fillStyle = tone;
+  fillShape(g, moved);
+  thinLine(g, w, moved, 0, 260);
+}
+
+function drawStorm(g: Pen, w: World) {
+  const s = w.storm;
+  if (!s) return;
+  const hit = s.age - 1.2;
+  if (hit >= 0 && hit < 0.6) {
+    const f = 1 - hit / 0.6, y = s.y + 22;
+    if (!w.calm) {
+      g.save();
+      g.globalAlpha = 0.4 * f;
+      g.fillStyle = "#fff";
+      g.fillRect(0, 0, w.W, w.H);
+      g.restore();
+    }
+    const bolt = sharp([
+      [s.x, y],
+      ...s.bolt.map((z, i): Point => [s.x + z, y + (w.G - y) * ((i + 1) / 7 + (i % 2 ? -0.035 : 0.035))]),
+      [s.x, w.G + 2],
+    ]);
+    g.save();
+    g.globalAlpha = Math.min(1, f * 2.5);
+    line(g, w, bolt, 0, 15, 280);
+    line(g, w, bolt, 3, 8, 280);
+    g.restore();
+  }
+  g.save();
+  g.globalAlpha = Math.min(1, s.age * 1.4, (3.4 - s.age) * 1.2);
+  g.translate(s.x, s.y);
+  g.scale(1.5, 1.5);
+  drawCloud(g, w, 0, 0, false, w.dark ? "#0b1130cc" : "#4a4658cc");
+  g.restore();
+}
+
+/** Per landscape: light and dark ground colour, hill height, peak height. */
+const LAND: [number[], number[], number, number][] = [
+  [[242, 96, 60], [201, 69, 43], 0.05, 0],
+  [[74, 160, 92], [44, 116, 69], 0.1, 0],
+  [[142, 112, 212], [92, 74, 158], 0.08, 0.2],
+  [[222, 92, 132], [156, 58, 94], 0.04, 0],
+];
+
+/** The landscape under the view, blended with the next one near a border. */
+function landscape(w: World) {
+  const f = mod(w.pan + ZONE / 2, LOOP) / ZONE, i = Math.floor(f) % 4;
+  const t = Math.max(0, ((f % 1) - 0.7) / 0.3), k = t * t * (3 - 2 * t);
+  const A = LAND[i], B = LAND[(i + 1) % 4], mix = (a: number, b: number) => a + (b - a) * k;
+  const a = A[w.dark ? 1 : 0], b = B[w.dark ? 1 : 0];
+  return {
+    colour: `rgb(${a.map((v, j) => Math.round(mix(v, b[j]))).join()})`,
+    hill: mix(A[2], B[2]),
+    peak: mix(A[3], B[3]),
+  };
+}
+
+function drawScenery(g: Pen, w: World, L: ReturnType<typeof landscape>) {
+  if (!w.grow) return;
+  const { W, H, G, pan, grow } = w;
+  g.save();
+  g.fillStyle = L.colour;
+  g.globalAlpha = 0.4;
+  g.beginPath();
+  g.moveTo(0, G + 8);
+  for (let x = 0; x <= W + 10; x += 10) {
+    const u = x - W / 2 + pan * 0.5;
+    const peak = (n: number, o: number) => 1 - Math.abs((mod(u + o, n) / n) * 2 - 1);
+    const hills = L.hill * (1.1 + 0.6 * Math.sin(u * 0.009) + 0.3 * Math.sin(u * 0.021));
+    g.lineTo(x, G - grow * H * (hills + L.peak * Math.max(peak(290, 0), peak(410, 120) * 0.8)));
+  }
+  g.lineTo(W + 10, G + 8);
+  g.fill();
+  g.restore();
+
+  // Flowers, trees, rocks and houses.
+  for (let i = 0; i < 32; i++) {
+    const wx = i * 125 + jitter(i, 3) * 60, x = w.wrapX(wx + W / 2 - pan);
+    if (x < -60 || x > W + 60) continue;
+    const zone = Math.floor(mod(wx + ZONE / 2, LOOP) / ZONE), k = 1 + jitter(i, 5) * 0.5;
+    const mark = (P: Point[], n: number, filled = false) => {
+      if (filled) {
+        g.globalAlpha = 0.55;
+        g.fillStyle = L.colour;
+        fillShape(g, P);
+      }
+      g.globalAlpha = 0.5;
+      line(g, w, sharp(P), 0, 3, 300 + i * 5 + n);
+    };
+    g.save();
+    g.translate(x, G + 3);
+    g.scale(k, k * grow);
+    if (zone === 0) {
+      mark([[0, 0], [3, -14], [0, -27]], 0);
+      mark([[0, -14], [9, -20]], 1);
+      mark(Array.from({ length: 9 }, (_, j): Point => [Math.cos(j * 0.785) * 8, -34 + Math.sin(j * 0.785) * 8]), 2, true);
+    } else if (zone === 1) {
+      mark([[0, 0], [0, -20]], 0);
+      mark([[-24, -20], [-9, -50], [-16, -50], [0, -88], [16, -50], [9, -50], [24, -20], [-24, -20]], 1, true);
+    } else if (zone === 2) {
+      mark([[-27, 0], [-17, -20], [3, -31], [20, -14], [28, 0]], 0, true);
+      mark([[3, -31], [-2, -18], [4, -10]], 1);
+    } else {
+      mark([[-24, 0], [-24, -46], [-30, -44], [2, -72], [30, -44], [24, -46], [24, 0]], 0, true);
+      mark([[-6, 0], [-6, -19], [6, -19], [6, 0]], 1);
+      mark([[9, -40], [17, -40], [17, -31], [9, -31], [9, -40]], 2);
+    }
+    g.restore();
+  }
+}
+
+function drawGround(g: Pen, w: World, colour: string) {
+  const { W, H, G, pan } = w;
+  g.fillStyle = colour;
+  g.beginPath();
+  g.moveTo(0, H);
+  g.lineTo(0, G);
+  for (let x = 0; x <= W + 20; x += 20) g.lineTo(x, G + 3 + Math.sin((x + pan) * 0.021) * 2.5 + Math.sin((x + pan) * 0.057) * 1.5);
+  g.lineTo(W + 20, H);
+  g.fill();
+}
+
+function drawIdeas(g: Pen, w: World) {
+  if (w.mode !== "live" || w.hero?.state !== "live") return;
+  if (w.offer) {
+    g.save();
+    g.globalAlpha = w.calm ? 0.4 : 0.38 + 0.14 * Math.sin(w.T * 3.5);
+    w.offer.ghost(g, w);
+    g.restore();
+  }
+  for (const p of w.ideas) if (w.on.has(p.id)) p.draw?.(g, w);
+}
+
+export function drawWorld(g: Pen, w: World) {
+  g.lineCap = g.lineJoin = "round";
+  g.fillStyle = palette(w).paper;
+  g.fillRect(0, 0, w.W, w.H);
+  drawSun(g, w);
+  const L = landscape(w);
+  drawScenery(g, w, L);
+  drawStorm(g, w);
+  drawGround(g, w, L.colour);
+  if (w.idle && !w.calm) drawHero(g, w, w.idle);
+  if (w.mode === "draw") w.strokes.forEach((s, i) => line(g, w, s.p, s.c, PEN, i));
+  if (w.mode === "origin") {
+    let n = w.origin!.n;
+    w.strokes.forEach((s, i) => {
+      if (n > 0) line(g, w, s.p.slice(0, Math.ceil(n)), s.c, PEN, i);
+      n -= s.p.length;
+    });
+  }
+  for (const o of w.props) {
+    g.save();
+    g.translate(o.x, o.y);
+    g.scale(1 + o.sq, 1 - o.sq);
+    o.ss.forEach((s, i) => line(g, w, s.p, s.c, PEN, i + 30));
+    g.restore();
+  }
+  if (w.hero && w.mode === "live") drawHero(g, w, w.hero);
+  drawIdeas(g, w);
+  w.pending.forEach((s, i) => line(g, w, s.p, s.c, PEN, i + 60));
+  if (w.current) line(g, w, w.current.p, w.current.c, PEN, 99);
+}

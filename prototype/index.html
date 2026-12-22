@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Scribble comes alive</title>
+<meta name="claude:search" content="A drawing toy where a person scribbles a character and their own strokes get up and walk. Things drawn afterwards drop into the world and the character jumps over them or turns back. Ghostly suggestions appear in the scene, ready to accept or refuse: a hat, a small friend, nightfall, a private raincloud. It can dance, panic and replay its own origin as a tiny film. Bright yellow paper with thick marker lines; a playful animated drawing prototype.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffd02e,#1c2b66);--ink:light-dark(#1b1916,#fff2cf);--ground:light-dark(#f2603c,#c9452b);--btn:light-dark(#fffaf0,#101a42)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.35 "Patrick Hand","Comic Sans MS",cursive;overflow:hidden;position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+header{position:absolute;inset:18px 20px auto;pointer-events:none;text-align:center}
+h1{font-size:clamp(32px,6vw,52px);line-height:1.05;margin:0;font-weight:400;text-wrap:balance}
+p{margin:6px auto 0;max-width:46ch;font-size:19px}
+nav{position:absolute;inset:auto 12px 14px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+nav div{display:flex;gap:8px}
+button{font:inherit;min-height:44px;padding:4px 16px;border:2.5px solid var(--ink);border-radius:14px 18px 13px 20px;background:var(--btn);color:var(--ink);cursor:pointer}
+button:hover{transform:translateY(-2px)}button:disabled{opacity:.45;transform:none;cursor:default}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+button[aria-pressed=true],#go{background:var(--ink);color:var(--btn)}
+.pen{width:44px;padding:0;border-radius:50%}.pen[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:2px}
+#tip{position:absolute;width:max-content;max-width:min(250px,80vw);transform:translate(-50%,-50%) rotate(-1.5deg);padding:9px 12px 11px;background:var(--btn);border:2.5px dashed var(--ink);border-radius:16px 20px 14px 22px;text-align:center;line-height:1.2}
+#tip.set{border-style:solid}#tip.busy{opacity:.35;pointer-events:none}
+#tip div{display:flex;gap:8px;justify-content:center;margin-top:7px}#yes{background:var(--ink);color:var(--btn)}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){button{transform:none!important}}
+</style></head><body>
+<canvas id="c" aria-label="Drawing area"></canvas>
+<header aria-live="polite"><h1 id="t">Draw someone</h1><p id="s">A blob with legs is plenty. Your lines are what will walk.</p></header>
+<aside id="tip" role="status" hidden><span id="tipT"></span><div><button id="yes">Do it</button><button id="no">No</button></div></aside>
+<nav>
+<div id="pens"></div>
+<div id="A"><button id="undo">Undo</button><button id="go">Bring it to life</button></div>
+<div id="B" hidden><button data-m="walk">Walk</button><button data-m="dance">Dance</button><button data-m="panic">Panic</button></div>
+<div id="C" hidden><button id="replay">Watch its origin</button><button id="fresh">Start over</button></div>
+</nav>
+<script>{
+const $=i=>document.getElementById(i),cv=$('c'),g=cv.getContext('2d'),calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const COL=['--ink','#d6213a','#1769e0','#ffffff'],NAME=['Ink','Red','Blue','White'],PEN=6;
+let W=0,H=0,G=0,ink='#000',ground='#f00',pen=0,mode='draw',strokes=[],cur=null,hero=null,props=[],pend=[],timer=0,T=0,idle=null,rep=null,log=[];
+const say=(a,b)=>{$('t').textContent=a;$('s').textContent=b||''};
+const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+const box=ss=>{let a=1e9,b=1e9,c=-1e9,d=-1e9;for(const s of ss)for(const[x,y]of s.p){a=Math.min(a,x);b=Math.min(b,y);c=Math.max(c,x);d=Math.max(d,y)}return{x:a,y:b,r:c,b:d,w:c-a,h:d-b,cx:(a+c)/2,cy:(b+d)/2}};
+const len=s=>s.p.reduce((n,q,i)=>i?n+dist(q,s.p[i-1]):0,0);
+const inside=(q,P)=>{let k=false;for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i],b=P[j];if(a[1]>q[1]!==b[1]>q[1]&&q[0]<(b[0]-a[0])*(q[1]-a[1])/(b[1]-a[1])+a[0])k=!k}return k};
+
+/* Rig: work out which of the person's strokes are body, legs, arms and hair. Nothing is redrawn. */
+function rig(src){
+  const B=box(src),ss=src.map(s=>({c:s.c,p:s.p.map(q=>[q[0]-B.cx,q[1]-B.b]),seg:[]}));
+  const inf=ss.map(s=>{const b=box([s]),L=len(s);return{s,b,area:b.w*b.h,closed:s.p.length>5&&dist(s.p[0],s.p.at(-1))<L*.18}});
+  const pool=inf.some(i=>i.closed)?inf.filter(i=>i.closed):inf;
+  const body=pool.reduce((a,b)=>b.area>a.area?b:a),core=new Set([body]);
+  for(const i of inf)if(i.closed&&i.area>body.area*.12&&i.b.cy<body.b.cy&&Math.abs(i.b.cx-body.b.cx)<body.b.w*.6)core.add(i);
+  const hulls=[...core].filter(i=>i.closed);
+  for(const i of inf)if(hulls.some(h=>i.s.p.filter(q=>inside(q,h.s.p)).length>i.s.p.length*.6))core.add(i);
+  for(const i of inf)if(!core.has(i)&&!i.closed&&i.b.b>body.b.b&&i.b.b<-B.h*.16&&i.b.w<i.b.h*.5&&Math.abs(i.b.cx-body.b.cx)<Math.max(body.b.w*.3,12))core.add(i);
+  const near=(s,pts)=>{let d=1e9,k=0,o=0;s.p.forEach((q,i)=>pts.forEach((r,j)=>{const e=dist(q,r);if(e<d){d=e;k=i;o=j}}));return{d,k,o}};
+  const thin=P=>P.filter((_,i)=>i%3==0||i==P.length-1);
+  const cp=[...core].flatMap(i=>thin(i.s.p)),rest=inf.filter(i=>!core.has(i)).map(i=>({...i,n:near(i.s,cp)})).sort((a,b)=>a.n.d-b.n.d);
+  const limbs=[],done=[];
+  for(const i of rest){
+    let host=null,hd=i.n.d*.6;
+    for(const d of done){const n=near(i.s,d.s.p);if(n.d<hd){hd=n.d;host=d.s.seg.find(e=>n.o<=e.to)||d.s.seg[0]}}
+    if(host){i.s.seg=[{...host,to:1e9,ref:host}];continue}
+    const P=i.s.p,k=i.n.k,cut=!i.closed&&k>P.length*.15&&k<P.length*.85,parts=cut?[[0,k],[k+1,1e9]]:[[0,1e9]];
+    for(const[a,to]of parts){
+      const pv=P[k],tip=P.slice(a,to+1).reduce((m,q)=>dist(q,pv)>dist(m,pv)?q:m,pv),dx=tip[0]-pv[0],dy=tip[1]-pv[1];
+      const kind=tip[1]>-B.h*.22&&dy>Math.abs(dx)*.4?'leg':dy<0&&Math.abs(dx)<-dy*.8&&pv[1]<body.b.cy?'hair':'arm';
+      const e={to,x:pv[0],y:pv[1],kind,tx:tip[0],ph:0,side:dx<0?-1:1};i.s.seg.push(e);limbs.push(e)}
+    done.push(i)}
+  limbs.filter(l=>l.kind=='leg').sort((a,b)=>a.tx-b.tx).forEach((l,i)=>l.ph=i%2*Math.PI);
+  limbs.filter(l=>l.kind=='arm').sort((a,b)=>a.tx-b.tx).forEach((l,i)=>l.ph=(i+1)%2*Math.PI);
+  for(const s of ss)for(const e of s.seg)if(e.ref)e.ph=e.ref.ph;
+  return{ss,w:Math.max(B.w,20),h:Math.max(B.h,20),B,legs:limbs.some(l=>l.kind=='leg')}}
+
+function pose(e,h){const s=Math.sin(h.t+e.ph),m=h.air?'air':h.act;
+  if(e.kind=='leg')return m=='air'?(e.ph?-.5:.5):m=='dance'?s*.3:s*(m=='panic'?.75:.45);
+  if(e.kind=='arm')return m=='air'?-e.side*.9:m=='dance'?-e.side*.6+Math.sin(h.t*2+e.ph)*.5:m=='panic'?-e.side*.9+Math.sin(h.t*2+e.ph)*.6:s*.35;
+  return Math.sin(h.t*1.3)*.14}
+const jit=(a,b)=>{const n=Math.sin(a*12.99+b*78.23)*43758.5;return n-Math.floor(n)-.5};
+const paint=c=>c?COL[c]:ink;
+function line(P,c,w,sd=0){if(!P.length)return;const f=calm?0:Math.floor(T*7)%3+1,k=(q,i)=>[q[0]+jit(i+sd*7,f)*1.4,q[1]+jit(i+sd*7,f+9)*1.4];
+  g.strokeStyle=paint(c);g.lineWidth=w;g.beginPath();let a=k(P[0],0);g.moveTo(...a);if(P.length<3)g.lineTo(P.at(-1)[0]+.1,P.at(-1)[1]);
+  for(let i=1;i<P.length-1;i++){const b=k(P[i],i),d=k(P[i+1],i+1);g.quadraticCurveTo(b[0],b[1],(b[0]+d[0])/2,(b[1]+d[1])/2)}
+  if(P.length>2)g.lineTo(...P.at(-1).slice(0,2));g.stroke()}
+function drawHero(h){
+  g.save();g.translate(h.x,h.y);
+  const lift=G-h.y;if(h.state=='live'){g.fillStyle='#0003';g.beginPath();g.ellipse(0,lift+5,h.w*h.k*.42/(1+lift/200),6,0,0,7);g.fill()}
+  g.translate(h.dx||0,-h.bob);g.rotate(h.tilt);g.scale(h.k*h.face*(1+h.sq),h.k*(1-h.sq));
+  h.ss.forEach((s,n)=>line(s.seg.length?s.p.map((q,i)=>{const e=s.seg.find(e=>i<=e.to)||s.seg[0],r=h.state=='live'?pose(e,h):h.twitch*Math.sin(T*40+n),c=Math.cos(r),d=Math.sin(r),x=q[0]-e.x,y=q[1]-e.y;return[e.x+x*c-y*d,e.y+x*d+y*c]}):s.p,s.c,PEN/Math.sqrt(h.k),n));
+  g.restore()}
+function birth(src,small){const h=rig(src);h.k=1;h.goal=small?Math.min(1,70/h.h):Math.min(1.1,H*.36/h.h,W*.34/h.w);
+  return Object.assign(h,{x:h.B.cx,y:h.B.b,t:0,vy:0,face:1,act:'walk',state:'wake',age:0,sq:0,tilt:0,bob:0,twitch:0})}
+function stepHero(h,dt){
+  h.age+=dt;
+  if(h.state=='wake'){h.twitch=.13*Math.min(1,h.age*2);h.dx=Math.sin(h.age*45)*3*h.age;if(h.age>.7){h.state='fall';h.twitch=0;h.dx=0;h.vy=-260}return}
+  h.k+=(h.goal-h.k)*Math.min(1,dt*6);h.sq*=Math.exp(-dt*9);
+  const g0=grav(),ww=h.w*h.k/2;
+  if(h.state=='fall'){h.vy+=g0*dt;h.y+=h.vy*dt;if(h.y>=G&&h.vy>0){h.y=G;h.vy=0;h.sq=.3;h.state='live'}return}
+  const fast=h.act=='panic';h.t+=dt*(fast?22:h.act=='dance'?9:8.5);
+  const sp=h.act=='dance'?0:(fast?330:95)*(.6+.4*Math.min(1,h.h*h.k/160));
+  if(h.air){h.vy+=g0*dt;h.y+=h.vy*dt;h.x+=h.face*h.jx*dt;h.tilt=h.spin?h.tilt+dt*h.spin:h.tilt;if(h.y>=G&&h.vy>0){h.y=G;h.air=false;h.spin=0;h.tilt=0;h.sq=.22}}
+  else{h.y=G;h.x+=h.face*sp*dt;
+    const s=Math.sin(h.t);h.bob=h.legs?Math.abs(s)*h.h*h.k*.035:Math.abs(Math.sin(h.t*.6))*h.h*h.k*.2;
+    if(!h.legs)h.sq=Math.max(h.sq,.16*(1-Math.min(1,Math.abs(Math.sin(h.t*.6))*3)));
+    h.tilt=h.act=='dance'?s*.2:s*.035;
+    if(sp&&fx.has('float')&&T>hopAt){hopAt=T+3.2;leap(h,330,sp*1.1)}
+    if(sp)for(const o of props){if(o.vy||o.y<G)continue;const gap=(o.x-h.x)*h.face-o.w/2-ww;
+      if(gap<14&&gap>-ww&&(o.x-h.x)*h.face>0){
+        if(o.h>H*.38){h.face*=-1;h.sq=.15;say('Nope',"That one's too tall, so it turned back.")}
+        else{const v=Math.sqrt(2*g0*(o.h+30));leap(h,v,(o.w+ww*2+50)/(2*v/g0))}break}}}
+  if(h.x>W-ww-6&&h.face>0||h.x<ww+6&&h.face<0){h.face*=-1;if(h.air)h.jx*=.3}
+  h.x=Math.max(Math.min(ww+4,W/2),Math.min(Math.max(W-ww-4,W/2),h.x))}
+function leap(h,v,jx,spin){v=Math.min(v,Math.sqrt(grav()*H));h.air=true;h.vy=-v;h.jx=jx;h.spin=spin||0;h.bob=0}
+function addProp(ss,off=0){const b=box(ss);props.push({ss:ss.map(s=>({c:s.c,p:s.p.map(q=>[q[0]-b.cx,q[1]-b.b])})),x:wrapX(b.cx+off),y:Math.min(b.b,G-1),w:b.w+PEN,h:b.h+PEN,vy:1,sq:0})}
+function flush(){clearTimeout(timer);if(!pend.length)return;const ss=pend;pend=[];log.push(ss);where.push(pan);addProp(ss);say('Into the world it goes','Draw more, tap your character, or watch how it all began.')}
+function live(src){hero=birth(src);mode='live';ui()}
+function ui(){const d=mode=='draw';$('A').hidden=!d;$('B').hidden=$('C').hidden=d;$('pens').hidden=mode=='replay';$('undo').disabled=$('go').disabled=!strokes.length;
+  document.querySelectorAll('[data-m]').forEach(b=>{b.setAttribute('aria-pressed',!!hero&&hero.act==b.dataset.m);b.disabled=mode!='live'});$('replay').disabled=mode=='replay'}
+
+const sunAt=()=>{const s=W<560,R=s?22:32;return{R,x:W-R*2-14,y:s?205:150}};
+function sun(){if(fx.has('night')&&dark)return moon();const{R,x,y}=sunAt(),a=calm?0:T*.15,at=(t,r)=>[x+Math.cos(t)*r,y+Math.sin(t)*r];
+  g.fillStyle=ground;g.beginPath();g.arc(x+2,y+2,R,0,7);g.fill();
+  line(Array.from({length:25},(_,i)=>at(i/24*6.283,R*(1+.03*Math.sin(i*2)))),0,PEN*.75,200);
+  for(let i=0;i<9;i++){const t=a+i/9*6.283;line([at(t,R*1.35),at(t+.03,R*1.55),at(t,R*(i%2?1.75:1.95))],0,PEN*.75,210+i)}}
+/* The world is a loop of four landscapes. pan is how far the character has carried the view along it. */
+const Z=1000,LOOP=Z*4,mod=(a,n)=>((a%n)+n)%n,LAND=[[[242,96,60],[201,69,43],.05,0],[[74,160,92],[44,116,69],.1,0],[[142,112,212],[92,74,158],.08,.2],[[222,92,132],[156,58,94],.04,0]];
+let pan=0,grow=0,where=[],dark=false;
+const wrapX=x=>mod(x+(LOOP-W)/2,LOOP)-(LOOP-W)/2;
+function land(){const f=mod(pan+Z/2,LOOP)/Z,i=Math.floor(f)%4,t=Math.max(0,(f%1-.7)/.3),k=t*t*(3-2*t),A=LAND[i],B=LAND[(i+1)%4],m=(a,b)=>a+(b-a)*k,a=A[+dark],b=B[+dark];
+  return{c:`rgb(${a.map((v,j)=>Math.round(m(v,b[j]))).join()})`,hill:m(A[2],B[2]),peak:m(A[3],B[3])}}
+function shift(d){pan+=d;hero.x-=d;if(storm)storm.x-=d;for(const o of props)o.x=wrapX(o.x-d)}
+function follow(dt){const h=hero;if(h.state!='live'||cur||pend.length)return;
+  if(calm){const ww=h.w*h.k/2;if(h.face>0?h.x>W-ww-24:h.x<ww+24)shift(h.face*Math.max(0,W-ww*2-70));return}
+  shift((h.x-W*(.5-h.face*.1))*Math.min(1,dt*4))}
+function scenery(L){if(!grow)return;
+  g.save();g.fillStyle=L.c;g.globalAlpha=.4;g.beginPath();g.moveTo(0,G+8);
+  for(let x=0;x<=W+10;x+=10){const u=x-W/2+pan*.5,tri=(n,o)=>1-Math.abs(mod(u+o,n)/n*2-1);
+    g.lineTo(x,G-grow*H*(L.hill*(1.1+.6*Math.sin(u*.009)+.3*Math.sin(u*.021))+L.peak*Math.max(tri(290,0),tri(410,120)*.8)))}
+  g.lineTo(W+10,G+8);g.fill();g.restore();
+  for(let i=0;i<32;i++){const wx=i*125+jit(i,3)*60,x=wrapX(wx+W/2-pan);if(x<-60||x>W+60)continue;
+    const z=Math.floor(mod(wx+Z/2,LOOP)/Z),k=1+jit(i,5)*.5,sd=300+i*5;
+    const mark=(P,n,fill)=>{const Q=P.flatMap(p=>[p,p]);if(fill){g.globalAlpha=.55;g.fillStyle=L.c;g.beginPath();P.forEach(p=>g.lineTo(p[0],p[1]));g.fill()}g.globalAlpha=.5;line(Q,0,3,sd+n)};
+    g.save();g.translate(x,G+3);g.scale(k,k*grow);
+    if(z==0){mark([[0,0],[3,-14],[0,-27]],0);mark([[0,-14],[9,-20]],1);mark(Array.from({length:9},(_,j)=>[Math.cos(j*.785)*8,-34+Math.sin(j*.785)*8]),2,1)}
+    else if(z==1){mark([[0,0],[0,-20]],0);mark([[-24,-20],[-9,-50],[-16,-50],[0,-88],[16,-50],[9,-50],[24,-20],[-24,-20]],1,1)}
+    else if(z==2){mark([[-27,0],[-17,-20],[3,-31],[20,-14],[28,0]],0,1);mark([[3,-31],[-2,-18],[4,-10]],1)}
+    else{mark([[-24,0],[-24,-46],[-30,-44],[2,-72],[30,-44],[24,-46],[24,0]],0,1);mark([[-6,0],[-6,-19],[6,-19],[6,0]],1);mark([[9,-40],[17,-40],[17,-31],[9,-31],[9,-40]],2)}
+    g.restore()}}
+/* Proposals. Each one is finished before it is offered: ghost() previews it in the scene, on() makes it real, off() removes it.
+   In the plugin, subagents would add entries to this list while the main agent keeps talking. */
+const fx=new Set();let yes=[],no=[],offer=null,wait=5,hopAt=0,mate=null,past=[],egg=null,bird=null,cloud=null,tipA=null,tipB=null,tipEnd=0;
+const grav=()=>fx.has('float')?420:1500,oval=(x,y,a,b,n=16)=>Array.from({length:n+1},(_,i)=>[x+Math.cos(i/n*6.283)*a,y+Math.sin(i/n*6.283)*b]),thinLine=(P,c,sd)=>line(P,c,PEN*.75,sd),headY=()=>G-hero.h*hero.k;
+function potato(x,y){const o=(cx,cy,a,b,n=26)=>({c:0,p:Array.from({length:n+1},(_,i)=>[cx+Math.cos(i/n*6.28)*a*(1+.06*Math.sin(i)),cy+Math.sin(i/n*6.28)*b])}),l=(...p)=>({c:0,p});
+  return[o(x,y,24,20),o(x+6,y-5,2,2,8),o(x+16,y-5,2,2,8),l([x+4,y+6],[x+11,y+9],[x+18,y+5]),l([x-8,y+18],[x-9,y+28],[x-9,y+40],[x-3,y+40]),l([x+8,y+18],[x+9,y+28],[x+9,y+40],[x+15,y+40]),l([x-22,y],[x-31,y+6],[x-36,y+13])]}
+function moon(){const{R,x,y}=sunAt();thinLine([...Array.from({length:15},(_,i)=>{const t=.9+i/14*4.48;return[x+Math.cos(t)*R,y+Math.sin(t)*R]}),...Array.from({length:9},(_,i)=>{const t=-.9+i/8*1.8;return[x+R*1.0-Math.cos(t)*R*.95,y+Math.sin(t)*R*.78]})],0,230)}
+function hatOn(h){const core=h.ss.filter(s=>!s.seg.length&&!s.hat).flatMap(s=>s.p),q=core.reduce((a,b)=>b[1]<a[1]?b:a,core[0]||[0,-h.h]),w=Math.max(13,Math.min(h.w*.17,34));
+  const S=P=>({c:1,hat:1,seg:[],p:P.map(p=>[q[0]+p[0]*w,q[1]+2+p[1]*w]).flatMap(p=>[p,p])});return[S([[-1.25,0],[1.25,0]]),S([[-.75,0],[-.7,-1.25],[.7,-1.25],[.75,0]]),S([[-.72,-.35],[.72,-.35]])]}
+function drawMate(dt){if(!mate){mate=birth(potato(0,0),1);Object.assign(mate,{state:'live',k:mate.goal,x:hero.x-hero.face*W*.6,y:G})}
+  const m=mate,h=hero,to=h.x-h.face*(h.w*h.k/2+48);past.push([T,G-h.y]);while(past.length>1&&past[0][0]<T-.22)past.shift();
+  m.x+=(to-m.x)*Math.min(1,dt*3);m.face=h.face;m.act=h.act;m.t+=dt*(h.act=='panic'?24:11);const up=past[0][1];m.air=up>3;m.y=G-up;m.bob=m.air?0:Math.abs(Math.sin(m.t))*3;m.tilt=h.act=='dance'?Math.sin(m.t)*.25:0;drawHero(m)}
+const eggAt=(x,y)=>[{c:0,p:oval(x,y,16,21)},{c:0,p:[[x-15,y],[x-7,y-5],[x,y+3],[x+7,y-5],[x+15,y]].flatMap(p=>[p,p])}];
+function drawBird(dt){const b=bird,f=hero.face,up=Math.sin(T*15)*13;b.x+=(hero.x-f*46-b.x)*Math.min(1,dt*1.8);b.y+=(headY()-52+Math.sin(T*2.2)*14-b.y)*Math.min(1,dt*2);
+  thinLine(oval(b.x,b.y,13,9),1,240);thinLine([[b.x+f*12,b.y-3],[b.x+f*21,b.y],[b.x+f*12,b.y+3]],0,241);thinLine([[b.x+f*5,b.y-3],[b.x+f*5,b.y-2]],0,242);thinLine([[b.x+f*2,b.y],[b.x-f*7,b.y-up],[b.x-f*15,b.y-up*1.1]],1,243)}
+function drawCloud(x,y,wet,tone='#fff9'){const P=[[-34,11],[-42,0],[-29,-11],[-19,-25],[3,-28],[14,-15],[32,-13],[41,2],[31,12],[-34,11]].map(p=>[x+p[0],y+p[1]]);
+  if(wet)for(let i=0;i<9;i++){const u=mod(T*1.7+i*.37,1),px=x-30+i*7.5,py=y+18+u*(G-y-30);line([[px,py],[px-1,py+11]],2,3,250+i)}
+  g.fillStyle=tone;g.beginPath();P.forEach(p=>g.lineTo(...p));g.fill();thinLine(P,0,260)}
+const IDEAS=[
+ {id:'mate',text:()=>'The little one from earlier wants to come along',at:()=>[W*.3,headY()-70],ghost:drawMate,off(){mate=null;past=[]}},
+ {id:'egg',text:()=>'The sun is jealous. It has laid an egg',at:()=>{const s=sunAt();return[s.x-150,s.y+s.R*2+22]},ghost(){const s=sunAt();eggAt(s.x,s.y+s.R*2+26).forEach((e,i)=>thinLine(e.p,0,270+i))},
+  on(){const s=sunAt();addProp(eggAt(s.x,s.y+s.R*2+26));egg=props.at(-1);egg.t=4.5},off(){props=props.filter(o=>o!=egg);egg=bird=null}},
+ {id:'hat',text:()=>'Every hero needs a hat',at:()=>[W/2,headY()-105],ghost(){const all=hero.ss;hero.ss=hatOn(hero);drawHero(hero);hero.ss=all},on(){hero.ss.push(...hatOn(hero))},off(){if(hero)hero.ss=hero.ss.filter(s=>!s.hat)}},
+ {id:'night',text:()=>dark?'Let the morning come':'Let night fall',at:()=>{const s=sunAt();return[s.x-60,s.y+s.R*2+65]},ghost(){if(!dark)moon()},on(){document.documentElement.style.colorScheme=dark?'light':'dark';theme()},off(){document.documentElement.style.colorScheme='';theme()}},
+ {id:'rain',text:()=>'One small raincloud, just for them',at:()=>[W*.3,Math.max(headY()-70,235)],ghost(){drawCloud(W*.3,Math.max(headY()-155,150))},on(){cloud={x:W*.3,y:Math.max(headY()-135,155)}},off(){cloud=null}},
+ {id:'float',text:()=>'Gravity is tired. Let it rest',at:()=>[W/2,headY()-125],ghost(){for(let i=0;i<9;i++){const u=i/8;g.fillStyle=ink;g.beginPath();g.arc(hero.x+hero.face*u*190,headY()+20-Math.sin(u*3.14)*70,4,0,7);g.fill()}}}];
+/* Thunder: a dark cloud gathers ahead, one bolt lands, the character jumps, and the rumble follows the light. */
+let storm=null,boom=2,struck=false,ac=null;
+function rumble(){if(navigator.userActivation&&!navigator.userActivation.hasBeenActive)return;
+  try{ac=ac||new AudioContext();ac.resume();const n=Math.floor(ac.sampleRate*2.8),b=ac.createBuffer(1,n,ac.sampleRate),d=b.getChannelData(0);let v=0;
+    for(let i=0;i<n;i++){const t=i/ac.sampleRate;v=(v+.03*(Math.random()*2-1))/1.01;d[i]=v*3*Math.min(1,t*25)*Math.exp(-t*1.7)*(.65+.35*Math.sin(t*17+Math.sin(t*7)*2))}
+    const s=ac.createBufferSource(),f=ac.createBiquadFilter(),a=ac.createGain();s.buffer=b;f.type='lowpass';f.frequency.value=420;a.gain.value=.45;s.connect(f).connect(a).connect(ac.destination);s.start()}catch{}}
+function thunder(dt){
+  if(mode!='live'||!hero||rep){storm=null;boom=3;return}
+  if(!storm){if(hero.state!='live'||cur||pend.length||(boom-=dt)>0)return;
+    storm={x:Math.max(70,Math.min(W-70,hero.x+hero.face*W*.3)),y:Math.max(165,H*.24),a:0,z:Array.from({length:6},(_,i)=>(i%2?1:-1)*(12+Math.random()*16))}}
+  const s=storm,was=s.a;s.a+=dt;const hit=s.a-1.2;
+  if(was<1.2&&hit>=0){if(hero.state=='live'&&!hero.air)leap(hero,520,50);if(!struck){struck=true;say('Thunder!','The sky has opinions too.')}}
+  if(was<1.5&&s.a>=1.5)rumble();
+  if(s.a>3.4){storm=null;boom=9+Math.random()*7;return}
+  if(hit>=0&&hit<.6){const f=1-hit/.6,y=s.y+22;
+    if(!calm){g.save();g.globalAlpha=.4*f;g.fillStyle='#fff';g.fillRect(0,0,W,H);g.restore()}
+    const P=[[s.x,y],...s.z.map((z,i)=>[s.x+z,y+(G-y)*((i+1)/7+(i%2?-.035:.035))]),[s.x,G+2]].flatMap(p=>[p,p]);
+    g.save();g.globalAlpha=Math.min(1,f*2.5);line(P,0,15,280);line(P,3,8,280);g.restore()}
+  g.save();g.globalAlpha=Math.min(1,s.a*1.4,(3.4-s.a)*1.2);g.translate(s.x,s.y);g.scale(1.5,1.5);drawCloud(0,0,false,dark?'#0b1130cc':'#4a4658cc');g.restore()}
+const idea=i=>IDEAS.find(p=>p.id==i);
+function make(i){fx.add(i);idea(i).on?.()}
+function unmake(i){if(fx.delete(i))idea(i).off?.()}
+function closeTip(){offer=null;tipEnd=0;$('tip').hidden=true}
+function tip(text,a,b,fa,fb,at){$('tipT').textContent=text;$('yes').textContent=a;$('no').textContent=b||'';$('no').hidden=!b;tipA=fa;tipB=fb;if(at){$('tip').style.left=Math.max(136,Math.min(W-136,at[0]))+'px';$('tip').style.top=Math.max(170,Math.min(G-50,at[1]))+'px'}$('tip').classList.toggle('set',!b);$('tip').hidden=false}
+function propose(){const p=IDEAS.find(p=>!yes.includes(p.id)&&!no.includes(p.id));if(!p){wait=1e9;return}
+  offer=p;tip(p.text(),'Do it','No',()=>{offer=null;yes.push(p.id);make(p.id);wait=9;tip('Done','Undo','',()=>{unmake(p.id);yes=yes.filter(i=>i!=p.id);no.push(p.id);closeTip();wait=5});tipEnd=T+5},()=>{no.push(p.id);if(p.id=='mate')mate=null;closeTip();wait=6},p.at())}
+$('yes').onclick=()=>tipA?.();$('no').onclick=()=>tipB?.();
+function extras(dt){if(mode!='live'||!hero||hero.state!='live')return;
+  if(tipEnd&&T>tipEnd)closeTip();$('tip').classList.toggle('busy',!!cur);
+  if(!offer&&!tipEnd&&!rep&&!cur&&!pend.length&&(wait-=dt)<0)propose();
+  if(offer){g.save();g.globalAlpha=calm?.4:.38+.14*Math.sin(T*3.5);offer.ghost(dt);g.restore()}
+  if(fx.has('mate'))drawMate(dt);
+  if(egg&&!egg.vy&&(egg.t-=dt)<0){bird={x:egg.x,y:G-24};props=props.filter(o=>o!=egg);egg=null}
+  if(egg&&!egg.vy&&egg.t<1.4)egg.sq=Math.sin(T*38)*.09;
+  if(bird)drawBird(dt);
+  if(cloud){cloud.x+=(hero.x-cloud.x)*Math.min(1,dt*1.6);cloud.y+=(Math.max(headY()-125,150)-cloud.y)*Math.min(1,dt*2);drawCloud(cloud.x,cloud.y,true)}}
+function frame(dt){T+=dt;g.clearRect(0,0,W,H);sun();
+  if(mode=='live'&&hero&&hero.state=='live'){grow=calm?1:Math.min(1,grow+dt*1.2);follow(dt)}
+  const L=land();scenery(L);thunder(dt);
+  g.fillStyle=L.c;g.beginPath();g.moveTo(0,H);g.lineTo(0,G);for(let x=0;x<=W+20;x+=20)g.lineTo(x,G+3+Math.sin((x+pan)*.021)*2.5+Math.sin((x+pan)*.057)*1.5);g.lineTo(W+20,H);g.fill();
+  if(idle&&!calm){if(idle.gone){idle.act='panic';idle.t+=dt*22;idle.x+=420*dt;idle.y=G;if(idle.x>W+90)idle=null}else stepHero(idle,dt);if(idle)drawHero(idle)}
+  if(mode=='draw')strokes.forEach((s,i)=>line(s.p,s.c,PEN,i));
+  if(mode=='replay'){rep.n+=dt*rep.rate;let n=rep.n;strokes.forEach((s,i)=>{if(n>0)line(s.p.slice(0,Math.ceil(n)),s.c,PEN,i);n-=s.p.length});
+    if(rep.n>rep.total*.5&&!rep.b){rep.b=1;say('Nobody knew yet what it would become.')}
+    if(n>rep.rate*.9){say('Then it got up.');live(strokes);log.forEach((ss,i)=>setTimeout(()=>{if(mode=='live'&&hero&&rep){where[i]=pan;addProp(ss)}},2600+i*1400));const me=rep,L0=2600+log.length*1400;yes.forEach((id,i)=>setTimeout(()=>{if(rep==me&&mode=='live')make(id)},L0+i*1400));setTimeout(()=>{if(rep==me&&mode=='live'){say('And the world began to fill.','Your move.');rep=null;wait=5}},L0+100+yes.length*1400)}}
+  for(const o of props){if(o.vy){o.vy+=1500*dt;o.y+=o.vy*dt;if(o.y>=G){o.y=G;o.vy=0;o.sq=.25}}o.sq*=Math.exp(-dt*8);
+    g.save();g.translate(o.x,o.y);g.scale(1+o.sq,1-o.sq);o.ss.forEach((s,i)=>line(s.p,s.c,PEN,i+30));g.restore()}
+  if(hero&&mode=='live'){stepHero(hero,dt);drawHero(hero)}
+  extras(dt);
+  pend.forEach((s,i)=>line(s.p,s.c,PEN,i+60));if(cur)line(cur.p,cur.c,PEN,99)}
+
+function size(){const r=cv.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);W=r.width;H=r.height;G=H-(W<560?172:H*.2>104?H*.2:104);cv.width=W*d;cv.height=H*d;g.setTransform(d,0,0,d,0,0);g.lineCap=g.lineJoin='round';props.forEach(o=>{if(!o.vy)o.y=G})}
+const theme=()=>{const p=document.createElement('i');document.body.append(p);p.style.color='var(--ink)';ink=getComputedStyle(p).color;dark=parseInt(ink.replace(/^\D+/,''))>128;p.style.color='var(--ground)';ground=getComputedStyle(p).color;p.remove()};
+const at=e=>{const r=cv.getBoundingClientRect();return[Math.round((e.clientX-r.left)*10)/10,Math.round((e.clientY-r.top)*10)/10]};
+cv.onpointerdown=e=>{if(mode=='replay'||cur||e.button)return;try{cv.setPointerCapture(e.pointerId)}catch{}clearTimeout(timer);if(idle)idle.gone=1;cur={c:pen,p:[at(e)],id:e.pointerId}};
+cv.onpointermove=e=>{if(!cur||e.pointerId!=cur.id)return;for(const v of e.getCoalescedEvents?.().length?e.getCoalescedEvents():[e]){const q=at(v);if(dist(q,cur.p.at(-1))>3)cur.p.push(q)}};
+cv.onpointerup=cv.onpointercancel=e=>{if(!cur||e.pointerId!=cur.id)return;const s={c:cur.c,p:cur.p};cur=null;
+  if(mode=='draw'){strokes.push(s);if(strokes.length==1)say('Go on','Add legs, a face, whatever it needs.');ui();return}
+  const q=s.p[0],h=hero;
+  if(len(s)<8&&!pend.length){if(h&&h.state=='live'&&Math.abs(q[0]-h.x)<h.w*h.k/2+16&&q[1]>h.y-h.h*h.k-20&&q[1]<h.y+16&&!h.air){leap(h,620,40,h.face*7.6);say('Hey!','It felt that.')}return}
+  pend.push(s);timer=setTimeout(flush,850)};
+$('pens').innerHTML=NAME.map((n,i)=>`<button class="pen" id="pen${i}" aria-label="${n} pen" aria-pressed="${!i}" style="background:${i?COL[i]:'var(--ink)'}"></button>`).join('');
+NAME.forEach((_,i)=>$('pen'+i).onclick=()=>{pen=i;NAME.forEach((_,j)=>$('pen'+j).setAttribute('aria-pressed',i==j))});
+$('undo').onclick=()=>{strokes.pop();ui()};
+$('go').onclick=()=>{if(!strokes.length)return;live(strokes);say("It's alive",'Now draw something in its way, then lift your pen.')};
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{if(hero){hero.act=b.dataset.m;ui()}});
+$('replay').onclick=()=>{flush();closeTip();[...fx].forEach(unmake);mate=null;const n=strokes.reduce((a,s)=>a+s.p.length,0);rep={n:0,total:n,rate:Math.max(n,20)/4};hero=null;props=[];pan=grow=0;mode='replay';say('In the beginning, there was a line.');ui()};
+$('fresh').onclick=()=>{closeTip();[...fx].forEach(unmake);mate=null;yes=[];no=[];wait=5;clearTimeout(timer);strokes=[];props=[];pend=[];log=[];where=[];pan=grow=0;hero=rep=null;mode='draw';say('Draw someone','Someone completely different this time.');ui()};
+new MutationObserver(theme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});matchMedia('(prefers-color-scheme:dark)').addEventListener('change',theme);
+const ro=new ResizeObserver(size);ro.observe(cv);
+function start(d){size();theme();
+  if(d&&d.strokes&&d.strokes.length){strokes=d.strokes;log=d.log||[];where=d.where||log.map(()=>0);pan=d.pan||0;if(d.alive){live(strokes);log.forEach((ss,i)=>addProp(ss,(where[i]||0)-pan));yes=d.yes||[];no=d.no||[];yes.forEach(make)}}
+  else idle=birth(potato(W*.3,G-60),1);
+  ui();let last=performance.now();const tick=n=>{frame(Math.min(.04,(n-last)/1000));last=n;requestAnimationFrame(tick)};requestAnimationFrame(tick)}
+const hot=window.claude?.hot;hot?.snapshot?.(()=>({strokes,log,where,pan,yes,no,alive:mode!='draw'}));
+hot?.ready?hot.ready(start):start(hot?.data??{});
+}</script></body></html>

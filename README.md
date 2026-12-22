@@ -1,29 +1,35 @@
 # trippinator
 
-*Hallucinate responsibly.* A Claude Code plugin for playing with an agent instead of assigning it work. See [PLAN.md](PLAN.md).
+*Hallucinate responsibly.* A Claude Code plugin for playing with an agent instead of assigning it work. See [PLAN.md](PLAN.md) and [docs/decisions.md](docs/decisions.md).
 
-**Status: milestone 0.** One button, and three ways for a click to reach the agent.
+**Status: milestone 1.** Draw someone, bring them to life, and draw things in their way. The agent hears about it and comments. Everything is logged and can be replayed exactly.
 
 ## Try it
 
-`dist/` is committed, so running the plugin needs no install. Use one session per project folder at a time, because the monitor's outbox belongs to the folder.
+`dist/` is committed, so running the plugin needs no install. Use one session per project folder at a time.
 
 ```sh
-# A. plugin monitor, and C. waiting tool
-claude --plugin-dir ~/Projects/own/trippinator --allowedTools 'mcp__plugin_trip_canvas__*'
-
-# B. channel (research preview)
-claude --plugin-dir ~/Projects/own/trippinator --allowedTools 'mcp__plugin_trip_canvas__*' \
-  --dangerously-load-development-channels plugin:trip@inline
+claude --model sonnet --plugin-dir ~/Projects/own/trippinator --allowedTools 'mcp__plugin_trip_canvas__*'
 ```
 
-Then type `/trip:start monitor`, `/trip:start channel` or `/trip:start wait`, open the address it prints and poke the button. The page shows the delay of every answer.
+Type `/trip:start` and open the address it prints.
 
 `--allowedTools` stops permission prompts for the session. To make that permanent, add `mcp__plugin_trip_canvas__*` to `permissions.allow` in your settings.
 
-## Measure and develop
+Two other ways for moves to reach the agent exist for comparison: `/trip:start wait`, and `/trip:start channel` with `--dangerously-load-development-channels plugin:trip@inline`.
+
+## Develop
 
 ```sh
-node ~/Projects/own/trippinator/scripts/bench.mjs   # in the folder of a running trip: 10 clicks, about 2 minutes
-npm install && npm run typecheck && npm run build && npm run smoke
+npm install
+npm run dev        # the page alone, with instant reload; no agent, no log
+npm run build      # page and server into dist/
+npm run typecheck
+npm test           # needs a build and Google Chrome
+npm run replay -- .trip/<session-id>/events.jsonl
+node scripts/bench.mjs <folder of a running trip>   # 10 moves, about a minute
 ```
+
+- `src/engine/`: rig, world, drawing and replay. No browser, no clock, no randomness.
+- `src/canvas/`: the page.
+- `src/server/`: MCP tools, web server, log, and the monitor.

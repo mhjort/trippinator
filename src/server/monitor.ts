@@ -1,6 +1,6 @@
 // Prints each new outbox line. Claude Code turns every stdout line into a notification.
 import { closeSync, openSync, readSync, statSync } from "node:fs";
-import { outboxPath } from "./transport";
+import { outboxPath } from "./transport.ts";
 
 const file = outboxPath(process.argv[2] || process.cwd());
 let offset = 0;

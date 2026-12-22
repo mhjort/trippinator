@@ -1,0 +1,59 @@
+import type { Point, Stroke } from "./geometry.ts";
+import { rig, type Rig } from "./rig.ts";
+
+export type Act = "walk" | "dance" | "panic";
+
+export interface Hero extends Rig {
+  x: number;
+  y: number;
+  /** Scale now, and the scale it grows or shrinks to. */
+  k: number;
+  goal: number;
+  vy: number;
+  /** Walking phase. */
+  t: number;
+  age: number;
+  face: number;
+  act: Act;
+  state: "wake" | "fall" | "live";
+  sq: number;
+  tilt: number;
+  bob: number;
+  twitch: number;
+  dx: number;
+  air: boolean;
+  jx: number;
+  spin: number;
+  /** Running off the page. */
+  gone?: boolean;
+}
+
+export function birth(view: { W: number; H: number }, strokes: Stroke[], small = false): Hero {
+  const r = rig(strokes);
+  return {
+    ...r,
+    x: r.B.cx, y: r.B.b,
+    k: 1, goal: small ? Math.min(1, 70 / r.h) : Math.min(1.1, (view.H * 0.36) / r.h, (view.W * 0.34) / r.w),
+    vy: 0, t: 0, age: 0, face: 1, act: "walk", state: "wake",
+    sq: 0, tilt: 0, bob: 0, twitch: 0, dx: 0, air: false, jx: 0, spin: 0,
+  };
+}
+
+/** The little one who waits on the empty page, and may come back later. */
+export function potato(x: number, y: number): Stroke[] {
+  const o = (cx: number, cy: number, a: number, b: number, n = 26): Stroke => ({
+    c: 0,
+    p: Array.from({ length: n + 1 }, (_, i): Point => [
+      cx + Math.cos((i / n) * 6.28) * a * (1 + 0.06 * Math.sin(i)),
+      cy + Math.sin((i / n) * 6.28) * b,
+    ]),
+  });
+  const l = (...p: Point[]): Stroke => ({ c: 0, p });
+  return [
+    o(x, y, 24, 20), o(x + 6, y - 5, 2, 2, 8), o(x + 16, y - 5, 2, 2, 8),
+    l([x + 4, y + 6], [x + 11, y + 9], [x + 18, y + 5]),
+    l([x - 8, y + 18], [x - 9, y + 28], [x - 9, y + 40], [x - 3, y + 40]),
+    l([x + 8, y + 18], [x + 9, y + 28], [x + 9, y + 40], [x + 15, y + 40]),
+    l([x - 22, y], [x - 31, y + 6], [x - 36, y + 13]),
+  ];
+}

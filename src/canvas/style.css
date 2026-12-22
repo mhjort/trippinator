@@ -1,0 +1,32 @@
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#ffd02e, #1c2b66);
+  --ink: light-dark(#1b1916, #fff2cf);
+  --button: light-dark(#fffaf0, #101a42);
+}
+* { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 18px/1.35 "Patrick Hand", "Comic Sans MS", cursive; overflow: hidden; position: relative; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+
+header { position: absolute; inset: 18px 20px auto; pointer-events: none; text-align: center; }
+h1 { font-size: clamp(32px, 6vw, 52px); line-height: 1.05; margin: 0; font-weight: 400; text-wrap: balance; }
+p { margin: 6px auto 0; max-width: 46ch; font-size: 19px; }
+
+nav { position: absolute; inset: auto 12px 14px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+nav div { display: flex; gap: 8px; }
+
+button { font: inherit; min-height: 44px; padding: 4px 16px; border: 2.5px solid var(--ink); border-radius: 14px 18px 13px 20px; background: var(--button); color: var(--ink); cursor: pointer; }
+button:hover { transform: translateY(-2px); }
+button:disabled { opacity: .45; transform: none; cursor: default; }
+button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+button[aria-pressed=true], .strong { background: var(--ink); color: var(--button); }
+.pen { width: 44px; padding: 0; border-radius: 50%; }
+.pen[aria-pressed=true] { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+aside { position: absolute; width: max-content; max-width: min(250px, 80vw); transform: translate(-50%, -50%) rotate(-1.5deg); padding: 9px 12px 11px; background: var(--button); border: 2.5px dashed var(--ink); border-radius: 16px 20px 14px 22px; text-align: center; line-height: 1.2; }
+aside.settled { border-style: solid; }
+aside.busy { opacity: .35; pointer-events: none; }
+aside div { display: flex; gap: 8px; justify-content: center; margin-top: 7px; }
+
+@media (prefers-reduced-motion: reduce) { button { transform: none !important; } }

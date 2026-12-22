@@ -1,0 +1,100 @@
+// The real thing: Chrome, the local server and a pretend agent.
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { chromium, type Page } from "playwright-core";
+import type { Point } from "../src/engine/geometry.ts";
+import { fingerprint, readRuns } from "../scripts/replay.ts";
+import { drawings } from "./drawings.ts";
+
+const root = join(import.meta.dirname, "..");
+const shots = process.env.TRIP_SHOTS;
+
+async function pen(page: Page, points: Point[]) {
+  await page.mouse.move(...points[0]);
+  await page.mouse.down();
+  for (const p of points.slice(1)) await page.mouse.move(...p);
+  await page.mouse.up();
+}
+
+test("draw, come alive, hear the agent, lose the connection, and replay it all", { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "trip-browser-"));
+  const client = new Client({ name: "test", version: "0" });
+  const browser = await chromium.launch({ channel: "chrome" });
+  try {
+    await client.connect(new StdioClientTransport({
+      command: "node", args: [join(root, "dist/main.cjs")], env: { ...process.env, CLAUDE_PROJECT_DIR: dir } as Record<string, string>,
+    }));
+    const call = async (name: string, args = {}) =>
+      ((await client.callTool({ name, arguments: args })).content as { text: string }[])[0].text;
+    const address = await call("open_canvas", { transport: "wait" });
+
+    const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    const problems: string[] = [];
+    page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+    page.on("pageerror", (e) => problems.push(String(e)));
+    const sockets: string[] = [];
+    page.on("websocket", (s) => sockets.push(s.url()));
+    await page.goto(address);
+    const shot = async (name: string) => void (shots && (await page.screenshot({ path: join(shots, name + ".png") })));
+    const title = (text: string) => page.getByRole("heading", { name: text }).waitFor({ timeout: 15_000 });
+
+    await title("Draw someone");
+    await page.waitForTimeout(1500);
+    await shot("1-empty");
+    for (const s of drawings.stickFigure) await pen(page, s.p);
+    await shot("2-drawn");
+    await page.getByRole("button", { name: "Bring it to life" }).click();
+    await title("It's alive");
+    assert.match(await call("wait_for_move"), /^move id=1 kind=character_born strokes=6 legs=2 arms=2/);
+    await call("say", { move_id: 1, line: "His name is Kevin" });
+    await title("His name is Kevin");
+    await page.waitForTimeout(1500);
+    await shot("3-alive");
+
+    await page.getByRole("button", { name: "Red pen" }).click();
+    await pen(page, [[700, 540], [710, 500], [740, 480], [770, 500], [780, 540]]);
+    assert.match(await call("wait_for_move"), /kind=object_drawn strokes=1/);
+
+    await page.getByRole("button", { name: "Do it" }).waitFor({ timeout: 20_000 });
+    await shot("4-ghost");
+    await page.getByRole("button", { name: "Do it" }).click();
+    assert.match(await call("wait_for_move"), /kind=proposal_accepted proposal="mate"/);
+
+    // Drop the connection. Things drawn meanwhile must still reach the log.
+    await page.evaluate(() => (window as any).trip.link.socket.close());
+    await page.getByRole("button", { name: "Dance" }).click();
+    await page.waitForTimeout(2000);
+    assert.equal(sockets.length, 2, "it should have reconnected");
+    await shot("5-dance");
+
+    const live = await page.evaluate(() => {
+      const { session, link } = (window as any).trip;
+      session.mark();
+      link.send();
+      return { tick: session.tick, hero: JSON.stringify(session.world.hero), run: session.run };
+    });
+    await page.waitForTimeout(300);
+    await page.close({ runBeforeUnload: false });
+    assert.deepEqual(problems, []);
+
+    const [session] = readdirSync(join(dir, ".trip"), { withFileTypes: true }).filter((e) => e.isDirectory());
+    const file = join(dir, ".trip", session.name, "events.jsonl");
+    const [run] = readRuns(file);
+    assert.deepEqual(run.map((e) => e.n), run.map((_, i) => i), "every entry, once, in order");
+    const upToLive = run.slice(0, run.findLastIndex((e) => e.tick === live.tick && e.kind === "tick") + 1);
+    const a = fingerprint(upToLive), b = fingerprint(upToLive);
+    assert.equal(a.hash, b.hash);
+    assert.equal(a.session.tick, live.tick);
+    assert.equal(JSON.stringify(a.session.world.hero), live.hero, "the replay should end where the page was");
+    assert(readFileSync(file, "utf8").includes('"author":"agent","input":{"type":"say"'));
+  } finally {
+    await browser.close();
+    await client.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

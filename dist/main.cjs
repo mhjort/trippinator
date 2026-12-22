@@ -7255,6 +7255,3828 @@ var require_dist = __commonJS({
   }
 });
 
+// node_modules/ws/lib/constants.js
+var require_constants = __commonJS({
+  "node_modules/ws/lib/constants.js"(exports2, module2) {
+    "use strict";
+    var BINARY_TYPES = ["nodebuffer", "arraybuffer", "fragments"];
+    var hasBlob = typeof Blob !== "undefined";
+    if (hasBlob) BINARY_TYPES.push("blob");
+    module2.exports = {
+      BINARY_TYPES,
+      CLOSE_TIMEOUT: 3e4,
+      EMPTY_BUFFER: Buffer.alloc(0),
+      GUID: "258EAFA5-E914-47DA-95CA-C5AB0DC85B11",
+      hasBlob,
+      kForOnEventAttribute: /* @__PURE__ */ Symbol("kIsForOnEventAttribute"),
+      kListener: /* @__PURE__ */ Symbol("kListener"),
+      kStatusCode: /* @__PURE__ */ Symbol("status-code"),
+      kWebSocket: /* @__PURE__ */ Symbol("websocket"),
+      NOOP: () => {
+      }
+    };
+  }
+});
+
+// node_modules/ws/lib/buffer-util.js
+var require_buffer_util = __commonJS({
+  "node_modules/ws/lib/buffer-util.js"(exports2, module2) {
+    "use strict";
+    var { websocketMask, websocketUnmask } = require("http");
+    var {
+      types: { isAnyArrayBuffer }
+    } = require("util");
+    var { EMPTY_BUFFER } = require_constants();
+    var FastBuffer = Buffer[Symbol.species];
+    function concat(list, totalLength) {
+      if (list.length === 0) return EMPTY_BUFFER;
+      if (list.length === 1) return list[0];
+      const target = Buffer.allocUnsafe(totalLength);
+      let offset = 0;
+      for (let i = 0; i < list.length; i++) {
+        const buf = list[i];
+        target.set(buf, offset);
+        offset += buf.length;
+      }
+      if (offset < totalLength) {
+        return new FastBuffer(target.buffer, target.byteOffset, offset);
+      }
+      return target;
+    }
+    function concatSlow(list, totalLength) {
+      if (list.length === 0) return EMPTY_BUFFER;
+      if (list.length === 1) {
+        const buf = list[0];
+        if (buf.length === buf.buffer.byteLength) return buf;
+        const target2 = Buffer.allocUnsafeSlow(buf.length);
+        target2.set(buf);
+        return target2;
+      }
+      const target = Buffer.allocUnsafeSlow(totalLength);
+      let offset = 0;
+      for (let i = 0; i < list.length; i++) {
+        const buf = list[i];
+        target.set(buf, offset);
+        offset += buf.length;
+      }
+      if (offset < totalLength) {
+        return new FastBuffer(target.buffer, target.byteOffset, offset);
+      }
+      return target;
+    }
+    function _mask(source, mask, output2, offset, length) {
+      for (let i = 0; i < length; i++) {
+        output2[offset + i] = source[i] ^ mask[i & 3];
+      }
+    }
+    function _unmask(buffer, mask) {
+      for (let i = 0; i < buffer.length; i++) {
+        buffer[i] ^= mask[i & 3];
+      }
+    }
+    function toArrayBuffer(buf) {
+      if (buf.length === buf.buffer.byteLength) {
+        return buf.buffer;
+      }
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length);
+    }
+    function toBuffer(data) {
+      toBuffer.readOnly = true;
+      if (Buffer.isBuffer(data)) return data;
+      let buf;
+      if (isAnyArrayBuffer(data)) {
+        buf = new FastBuffer(data);
+      } else if (ArrayBuffer.isView(data)) {
+        buf = new FastBuffer(data.buffer, data.byteOffset, data.byteLength);
+      } else {
+        buf = Buffer.from(data);
+        toBuffer.readOnly = false;
+      }
+      return buf;
+    }
+    module2.exports = {
+      concat,
+      concatSlow,
+      mask: _mask,
+      toArrayBuffer,
+      toBuffer,
+      unmask: _unmask
+    };
+    if (websocketMask) {
+      module2.exports.mask = function(source, mask, output2, offset, length) {
+        if (length < 24) _mask(source, mask, output2, offset, length);
+        else websocketMask(source, mask, output2, offset, length);
+      };
+      module2.exports.unmask = function(buffer, mask) {
+        if (buffer.length < 24) _unmask(buffer, mask);
+        else websocketUnmask(buffer, mask);
+      };
+    } else if (!process.env.WS_NO_BUFFER_UTIL) {
+      try {
+        const bufferUtil = require("bufferutil");
+        module2.exports.mask = function(source, mask, output2, offset, length) {
+          if (length < 48) _mask(source, mask, output2, offset, length);
+          else bufferUtil.mask(source, mask, output2, offset, length);
+        };
+        module2.exports.unmask = function(buffer, mask) {
+          if (buffer.length < 32) _unmask(buffer, mask);
+          else bufferUtil.unmask(buffer, mask);
+        };
+      } catch (e) {
+      }
+    }
+  }
+});
+
+// node_modules/ws/lib/limiter.js
+var require_limiter = __commonJS({
+  "node_modules/ws/lib/limiter.js"(exports2, module2) {
+    "use strict";
+    var kDone = /* @__PURE__ */ Symbol("kDone");
+    var kRun = /* @__PURE__ */ Symbol("kRun");
+    var Limiter = class {
+      /**
+       * Creates a new `Limiter`.
+       *
+       * @param {Number} [concurrency=Infinity] The maximum number of jobs allowed
+       *     to run concurrently
+       */
+      constructor(concurrency) {
+        this[kDone] = () => {
+          this.pending--;
+          this[kRun]();
+        };
+        this.concurrency = concurrency || Infinity;
+        this.jobs = [];
+        this.pending = 0;
+      }
+      /**
+       * Adds a job to the queue.
+       *
+       * @param {Function} job The job to run
+       * @public
+       */
+      add(job) {
+        this.jobs.push(job);
+        this[kRun]();
+      }
+      /**
+       * Removes a job from the queue and runs it if possible.
+       *
+       * @private
+       */
+      [kRun]() {
+        if (this.pending === this.concurrency) return;
+        if (this.jobs.length) {
+          const job = this.jobs.shift();
+          this.pending++;
+          job(this[kDone]);
+        }
+      }
+    };
+    module2.exports = Limiter;
+  }
+});
+
+// node_modules/ws/lib/permessage-deflate.js
+var require_permessage_deflate = __commonJS({
+  "node_modules/ws/lib/permessage-deflate.js"(exports2, module2) {
+    "use strict";
+    var zlib = require("zlib");
+    var bufferUtil = require_buffer_util();
+    var Limiter = require_limiter();
+    var { kStatusCode, NOOP } = require_constants();
+    var FastBuffer = Buffer[Symbol.species];
+    var TRAILER = Buffer.from([0, 0, 255, 255]);
+    var kPerMessageDeflate = /* @__PURE__ */ Symbol("permessage-deflate");
+    var kTotalLength = /* @__PURE__ */ Symbol("total-length");
+    var kCallback = /* @__PURE__ */ Symbol("callback");
+    var kBuffers = /* @__PURE__ */ Symbol("buffers");
+    var windowBitsRegex = /^(?:[89]|1[0-5])$/;
+    var zlibLimiter;
+    var PerMessageDeflate2 = class {
+      /**
+       * Creates a PerMessageDeflate instance.
+       *
+       * @param {Object} [options] Configuration options
+       * @param {(Boolean|Number)} [options.clientMaxWindowBits] Advertise support
+       *     for, or request, a custom client window size
+       * @param {Boolean} [options.clientNoContextTakeover=false] Advertise/
+       *     acknowledge disabling of client context takeover
+       * @param {Number} [options.concurrencyLimit=10] The number of concurrent
+       *     calls to zlib
+       * @param {Boolean} [options.isServer=false] Create the instance in either
+       *     server or client mode
+       * @param {Number} [options.maxPayload=0] The maximum allowed message length
+       * @param {(Boolean|Number)} [options.serverMaxWindowBits] Request/confirm the
+       *     use of a custom server window size
+       * @param {Boolean} [options.serverNoContextTakeover=false] Request/accept
+       *     disabling of server context takeover
+       * @param {Number} [options.threshold=1024] Size (in bytes) below which
+       *     messages should not be compressed if context takeover is disabled
+       * @param {Object} [options.zlibDeflateOptions] Options to pass to zlib on
+       *     deflate
+       * @param {Object} [options.zlibInflateOptions] Options to pass to zlib on
+       *     inflate
+       */
+      constructor(options) {
+        this._options = options || {};
+        this._threshold = this._options.threshold !== void 0 ? this._options.threshold : 1024;
+        this._maxPayload = this._options.maxPayload | 0;
+        this._isServer = !!this._options.isServer;
+        this._deflate = null;
+        this._inflate = null;
+        this.params = null;
+        if (!zlibLimiter) {
+          const concurrency = this._options.concurrencyLimit !== void 0 ? this._options.concurrencyLimit : 10;
+          zlibLimiter = new Limiter(concurrency);
+        }
+      }
+      /**
+       * @type {String}
+       */
+      static get extensionName() {
+        return "permessage-deflate";
+      }
+      /**
+       * Create an extension negotiation offer.
+       *
+       * @return {Object} Extension parameters
+       * @public
+       */
+      offer() {
+        const params = {};
+        if (this._options.serverNoContextTakeover) {
+          params.server_no_context_takeover = true;
+        }
+        if (this._options.clientNoContextTakeover) {
+          params.client_no_context_takeover = true;
+        }
+        if (this._options.serverMaxWindowBits) {
+          params.server_max_window_bits = this._options.serverMaxWindowBits;
+        }
+        if (this._options.clientMaxWindowBits) {
+          params.client_max_window_bits = this._options.clientMaxWindowBits;
+        } else if (this._options.clientMaxWindowBits == null) {
+          params.client_max_window_bits = true;
+        }
+        return params;
+      }
+      /**
+       * Accept an extension negotiation offer/response.
+       *
+       * @param {Array} configurations The extension negotiation offers/response
+       * @return {Object} Accepted configuration
+       * @public
+       */
+      accept(configurations) {
+        configurations = this.normalizeParams(configurations);
+        this.params = this._isServer ? this.acceptAsServer(configurations) : this.acceptAsClient(configurations);
+        return this.params;
+      }
+      /**
+       * Releases all resources used by the extension.
+       *
+       * @public
+       */
+      cleanup() {
+        if (this._inflate) {
+          this._inflate.close();
+          this._inflate = null;
+        }
+        if (this._deflate) {
+          const callback = this._deflate[kCallback];
+          this._deflate.close();
+          this._deflate = null;
+          if (callback) {
+            callback(
+              new Error(
+                "The deflate stream was closed while data was being processed"
+              )
+            );
+          }
+        }
+      }
+      /**
+       *  Accept an extension negotiation offer.
+       *
+       * @param {Array} offers The extension negotiation offers
+       * @return {Object} Accepted configuration
+       * @private
+       */
+      acceptAsServer(offers) {
+        const opts = this._options;
+        const accepted = offers.find((params) => {
+          if (opts.serverNoContextTakeover === false && params.server_no_context_takeover || params.server_max_window_bits && (opts.serverMaxWindowBits === false || typeof opts.serverMaxWindowBits === "number" && opts.serverMaxWindowBits > params.server_max_window_bits) || typeof opts.clientMaxWindowBits === "number" && (typeof params.client_max_window_bits === "number" ? opts.clientMaxWindowBits > params.client_max_window_bits : !params.client_max_window_bits)) {
+            return false;
+          }
+          return true;
+        });
+        if (!accepted) {
+          throw new Error("None of the extension offers can be accepted");
+        }
+        if (opts.serverNoContextTakeover) {
+          accepted.server_no_context_takeover = true;
+        }
+        if (opts.clientNoContextTakeover) {
+          accepted.client_no_context_takeover = true;
+        }
+        if (typeof opts.serverMaxWindowBits === "number") {
+          accepted.server_max_window_bits = opts.serverMaxWindowBits;
+        }
+        if (typeof opts.clientMaxWindowBits === "number") {
+          accepted.client_max_window_bits = opts.clientMaxWindowBits;
+        } else if (accepted.client_max_window_bits === true || opts.clientMaxWindowBits === false) {
+          delete accepted.client_max_window_bits;
+        }
+        return accepted;
+      }
+      /**
+       * Accept the extension negotiation response.
+       *
+       * @param {Array} response The extension negotiation response
+       * @return {Object} Accepted configuration
+       * @private
+       */
+      acceptAsClient(response) {
+        if (response.length > 1) {
+          throw new Error("Multiple extension negotiation responses");
+        }
+        const params = response[0];
+        if (!params.client_no_context_takeover) {
+          if (this._options.clientNoContextTakeover) {
+            params.client_no_context_takeover = true;
+          }
+        } else if (this._options.clientNoContextTakeover === false) {
+          throw new Error('Unexpected parameter "client_no_context_takeover"');
+        }
+        if (this._options.serverNoContextTakeover && !params.server_no_context_takeover) {
+          throw new Error('Missing parameter "server_no_context_takeover"');
+        }
+        if (!params.client_max_window_bits) {
+          if (typeof this._options.clientMaxWindowBits === "number") {
+            params.client_max_window_bits = this._options.clientMaxWindowBits;
+          }
+        } else if (this._options.clientMaxWindowBits === false || typeof this._options.clientMaxWindowBits === "number" && params.client_max_window_bits > this._options.clientMaxWindowBits) {
+          throw new Error(
+            'Unexpected or invalid parameter "client_max_window_bits"'
+          );
+        }
+        if (typeof this._options.serverMaxWindowBits === "number" && (!params.server_max_window_bits || params.server_max_window_bits > this._options.serverMaxWindowBits)) {
+          throw new Error('Missing or invalid parameter "server_max_window_bits"');
+        }
+        return params;
+      }
+      /**
+       * Normalize parameters.
+       *
+       * @param {Array} configurations The extension negotiation offers/response
+       * @return {Array} The offers/response with normalized parameters
+       * @private
+       */
+      normalizeParams(configurations) {
+        configurations.forEach((params) => {
+          Object.keys(params).forEach((key) => {
+            let value = params[key];
+            if (value.length > 1) {
+              throw new Error(`Parameter "${key}" must have only a single value`);
+            }
+            value = value[0];
+            if (key === "client_max_window_bits") {
+              if (value !== true) {
+                if (!windowBitsRegex.test(value)) {
+                  throw new TypeError(
+                    `Invalid value for parameter "${key}": ${value}`
+                  );
+                }
+                value = +value;
+              } else if (!this._isServer) {
+                throw new TypeError(
+                  `Invalid value for parameter "${key}": ${value}`
+                );
+              }
+            } else if (key === "server_max_window_bits") {
+              if (!windowBitsRegex.test(value)) {
+                throw new TypeError(
+                  `Invalid value for parameter "${key}": ${value}`
+                );
+              }
+              value = +value;
+            } else if (key === "client_no_context_takeover" || key === "server_no_context_takeover") {
+              if (value !== true) {
+                throw new TypeError(
+                  `Invalid value for parameter "${key}": ${value}`
+                );
+              }
+            } else {
+              throw new Error(`Unknown parameter "${key}"`);
+            }
+            params[key] = value;
+          });
+        });
+        return configurations;
+      }
+      /**
+       * Decompress data. Concurrency limited.
+       *
+       * @param {Buffer} data Compressed data
+       * @param {Boolean} fin Specifies whether or not this is the last fragment
+       * @param {Function} callback Callback
+       * @public
+       */
+      decompress(data, fin, callback) {
+        zlibLimiter.add((done) => {
+          this._decompress(data, fin, (err, result) => {
+            done();
+            callback(err, result);
+          });
+        });
+      }
+      /**
+       * Compress data. Concurrency limited.
+       *
+       * @param {(Buffer|String)} data Data to compress
+       * @param {Boolean} fin Specifies whether or not this is the last fragment
+       * @param {Function} callback Callback
+       * @public
+       */
+      compress(data, fin, callback) {
+        zlibLimiter.add((done) => {
+          this._compress(data, fin, (err, result) => {
+            done();
+            callback(err, result);
+          });
+        });
+      }
+      /**
+       * Decompress data.
+       *
+       * @param {Buffer} data Compressed data
+       * @param {Boolean} fin Specifies whether or not this is the last fragment
+       * @param {Function} callback Callback
+       * @private
+       */
+      _decompress(data, fin, callback) {
+        const endpoint = this._isServer ? "client" : "server";
+        if (!this._inflate) {
+          const key = `${endpoint}_max_window_bits`;
+          const windowBits = typeof this.params[key] !== "number" ? zlib.Z_DEFAULT_WINDOWBITS : this.params[key];
+          this._inflate = zlib.createInflateRaw({
+            ...this._options.zlibInflateOptions,
+            windowBits
+          });
+          this._inflate[kPerMessageDeflate] = this;
+          this._inflate[kTotalLength] = 0;
+          this._inflate[kBuffers] = [];
+          this._inflate.on("error", inflateOnError);
+          this._inflate.on("data", inflateOnData);
+        }
+        this._inflate[kCallback] = callback;
+        this._inflate.write(data);
+        if (fin) this._inflate.write(TRAILER);
+        this._inflate.flush(() => {
+          if (!this._inflate) {
+            return;
+          }
+          const concat = fin ? bufferUtil.concat : bufferUtil.concatSlow;
+          const data2 = concat(this._inflate[kBuffers], this._inflate[kTotalLength]);
+          if (this._inflate._readableState.endEmitted) {
+            this._inflate.close();
+            this._inflate = null;
+          } else {
+            this._inflate[kTotalLength] = 0;
+            this._inflate[kBuffers] = [];
+            if (fin && this.params[`${endpoint}_no_context_takeover`]) {
+              this._inflate.reset();
+            }
+          }
+          callback(null, data2);
+        });
+      }
+      /**
+       * Compress data.
+       *
+       * @param {(Buffer|String)} data Data to compress
+       * @param {Boolean} fin Specifies whether or not this is the last fragment
+       * @param {Function} callback Callback
+       * @private
+       */
+      _compress(data, fin, callback) {
+        const endpoint = this._isServer ? "server" : "client";
+        if (!this._deflate) {
+          const key = `${endpoint}_max_window_bits`;
+          const windowBits = typeof this.params[key] !== "number" ? zlib.Z_DEFAULT_WINDOWBITS : this.params[key];
+          this._deflate = zlib.createDeflateRaw({
+            ...this._options.zlibDeflateOptions,
+            windowBits
+          });
+          this._deflate[kTotalLength] = 0;
+          this._deflate[kBuffers] = [];
+          this._deflate.on("data", deflateOnData);
+        }
+        this._deflate[kCallback] = callback;
+        this._deflate.write(data);
+        this._deflate.flush(zlib.Z_SYNC_FLUSH, () => {
+          if (!this._deflate) {
+            return;
+          }
+          let data2 = bufferUtil.concat(
+            this._deflate[kBuffers],
+            this._deflate[kTotalLength]
+          );
+          if (fin) {
+            data2 = new FastBuffer(data2.buffer, data2.byteOffset, data2.length - 4);
+          }
+          this._deflate[kCallback] = null;
+          this._deflate[kTotalLength] = 0;
+          this._deflate[kBuffers] = [];
+          if (fin && this.params[`${endpoint}_no_context_takeover`]) {
+            this._deflate.reset();
+          }
+          callback(null, data2);
+        });
+      }
+    };
+    module2.exports = PerMessageDeflate2;
+    function deflateOnData(chunk) {
+      this[kBuffers].push(chunk);
+      this[kTotalLength] += chunk.length;
+    }
+    function inflateOnData(chunk) {
+      this[kTotalLength] += chunk.length;
+      if (this[kPerMessageDeflate]._maxPayload < 1 || this[kTotalLength] <= this[kPerMessageDeflate]._maxPayload) {
+        this[kBuffers].push(chunk);
+        return;
+      }
+      this.removeListener("data", inflateOnData);
+      this.removeListener("error", inflateOnError);
+      this.on("error", NOOP);
+      this.close();
+      this[kPerMessageDeflate]._inflate = null;
+      const err = new RangeError("Max payload size exceeded");
+      err.code = "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH";
+      err[kStatusCode] = 1009;
+      this[kCallback](err);
+    }
+    function inflateOnError(err) {
+      this[kPerMessageDeflate]._inflate = null;
+      err[kStatusCode] = 1007;
+      this[kCallback](err);
+    }
+  }
+});
+
+// node_modules/ws/lib/validation.js
+var require_validation2 = __commonJS({
+  "node_modules/ws/lib/validation.js"(exports2, module2) {
+    "use strict";
+    var { isUtf8 } = require("buffer");
+    var { hasBlob } = require_constants();
+    var tokenChars = [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      // 0 - 15
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      // 16 - 31
+      0,
+      1,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      0,
+      1,
+      1,
+      0,
+      // 32 - 47
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      // 48 - 63
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      // 64 - 79
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      1,
+      1,
+      // 80 - 95
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      // 96 - 111
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      1,
+      0,
+      1,
+      0
+      // 112 - 127
+    ];
+    function isValidStatusCode(code) {
+      return code >= 1e3 && code <= 1014 && code !== 1004 && code !== 1005 && code !== 1006 || code >= 3e3 && code <= 4999;
+    }
+    function _isValidUTF8(buf) {
+      const len = buf.length;
+      let i = 0;
+      while (i < len) {
+        if ((buf[i] & 128) === 0) {
+          i++;
+        } else if ((buf[i] & 224) === 192) {
+          if (i + 1 === len || (buf[i + 1] & 192) !== 128 || (buf[i] & 254) === 192) {
+            return false;
+          }
+          i += 2;
+        } else if ((buf[i] & 240) === 224) {
+          if (i + 2 >= len || (buf[i + 1] & 192) !== 128 || (buf[i + 2] & 192) !== 128 || buf[i] === 224 && (buf[i + 1] & 224) === 128 || // Overlong
+          buf[i] === 237 && (buf[i + 1] & 224) === 160) {
+            return false;
+          }
+          i += 3;
+        } else if ((buf[i] & 248) === 240) {
+          if (i + 3 >= len || (buf[i + 1] & 192) !== 128 || (buf[i + 2] & 192) !== 128 || (buf[i + 3] & 192) !== 128 || buf[i] === 240 && (buf[i + 1] & 240) === 128 || // Overlong
+          buf[i] === 244 && buf[i + 1] > 143 || buf[i] > 244) {
+            return false;
+          }
+          i += 4;
+        } else {
+          return false;
+        }
+      }
+      return true;
+    }
+    function isBlob(value) {
+      return hasBlob && typeof value === "object" && typeof value.arrayBuffer === "function" && typeof value.type === "string" && typeof value.stream === "function" && (value[Symbol.toStringTag] === "Blob" || value[Symbol.toStringTag] === "File");
+    }
+    module2.exports = {
+      isBlob,
+      isValidStatusCode,
+      isValidUTF8: _isValidUTF8,
+      tokenChars
+    };
+    if (isUtf8) {
+      module2.exports.isValidUTF8 = function(buf) {
+        return buf.length < 24 ? _isValidUTF8(buf) : isUtf8(buf);
+      };
+    } else if (!process.env.WS_NO_UTF_8_VALIDATE) {
+      try {
+        const isValidUTF8 = require("utf-8-validate");
+        module2.exports.isValidUTF8 = function(buf) {
+          return buf.length < 32 ? _isValidUTF8(buf) : isValidUTF8(buf);
+        };
+      } catch (e) {
+      }
+    }
+  }
+});
+
+// node_modules/ws/lib/receiver.js
+var require_receiver = __commonJS({
+  "node_modules/ws/lib/receiver.js"(exports2, module2) {
+    "use strict";
+    var { Writable } = require("stream");
+    var PerMessageDeflate2 = require_permessage_deflate();
+    var {
+      BINARY_TYPES,
+      EMPTY_BUFFER,
+      kStatusCode,
+      kWebSocket
+    } = require_constants();
+    var { concat, toArrayBuffer, unmask } = require_buffer_util();
+    var { isValidStatusCode, isValidUTF8 } = require_validation2();
+    var FastBuffer = Buffer[Symbol.species];
+    var GET_INFO = 0;
+    var GET_PAYLOAD_LENGTH_16 = 1;
+    var GET_PAYLOAD_LENGTH_64 = 2;
+    var GET_MASK = 3;
+    var GET_DATA = 4;
+    var INFLATING = 5;
+    var DEFER_EVENT = 6;
+    var Receiver2 = class extends Writable {
+      /**
+       * Creates a Receiver instance.
+       *
+       * @param {Object} [options] Options object
+       * @param {Boolean} [options.allowSynchronousEvents=true] Specifies whether
+       *     any of the `'message'`, `'ping'`, and `'pong'` events can be emitted
+       *     multiple times in the same tick
+       * @param {String} [options.binaryType=nodebuffer] The type for binary data
+       * @param {Object} [options.extensions] An object containing the negotiated
+       *     extensions
+       * @param {Boolean} [options.isServer=false] Specifies whether to operate in
+       *     client or server mode
+       * @param {Number} [options.maxBufferedChunks=0] The maximum number of
+       *     buffered data chunks
+       * @param {Number} [options.maxFragments=0] The maximum number of message
+       *     fragments
+       * @param {Number} [options.maxPayload=0] The maximum allowed message length
+       * @param {Boolean} [options.skipUTF8Validation=false] Specifies whether or
+       *     not to skip UTF-8 validation for text and close messages
+       */
+      constructor(options = {}) {
+        super();
+        this._allowSynchronousEvents = options.allowSynchronousEvents !== void 0 ? options.allowSynchronousEvents : true;
+        this._binaryType = options.binaryType || BINARY_TYPES[0];
+        this._extensions = options.extensions || {};
+        this._isServer = !!options.isServer;
+        this._maxBufferedChunks = options.maxBufferedChunks | 0;
+        this._maxFragments = options.maxFragments | 0;
+        this._maxPayload = options.maxPayload | 0;
+        this._skipUTF8Validation = !!options.skipUTF8Validation;
+        this[kWebSocket] = void 0;
+        this._bufferedBytes = 0;
+        this._buffers = [];
+        this._headIndex = 0;
+        this._compressed = false;
+        this._payloadLength = 0;
+        this._mask = void 0;
+        this._fragmented = 0;
+        this._masked = false;
+        this._fin = false;
+        this._opcode = 0;
+        this._totalPayloadLength = 0;
+        this._messageLength = 0;
+        this._numFragments = 0;
+        this._fragments = [];
+        this._errored = false;
+        this._loop = false;
+        this._state = GET_INFO;
+      }
+      /**
+       * Implements `Writable.prototype._write()`.
+       *
+       * @param {Buffer} chunk The chunk of data to write
+       * @param {String} encoding The character encoding of `chunk`
+       * @param {Function} cb Callback
+       * @private
+       */
+      _write(chunk, encoding, cb) {
+        if (this._errored || this._opcode === 8 && this._state === GET_INFO) {
+          cb();
+          return;
+        }
+        if (this._maxBufferedChunks > 0 && this._buffers.length >= this._maxBufferedChunks) {
+          cb(
+            this.createError(
+              RangeError,
+              "Too many buffered chunks",
+              false,
+              1008,
+              "WS_ERR_TOO_MANY_BUFFERED_PARTS"
+            )
+          );
+          return;
+        }
+        this._bufferedBytes += chunk.length;
+        this._buffers.push(chunk);
+        this.startLoop(cb);
+      }
+      /**
+       * Consumes `n` bytes from the buffered data.
+       *
+       * @param {Number} n The number of bytes to consume
+       * @return {Buffer} The consumed bytes
+       * @private
+       */
+      consume(n) {
+        this._bufferedBytes -= n;
+        const head = this._buffers[this._headIndex];
+        if (n === head.length) {
+          this._headIndex++;
+          if (!this._fin && !this._compressed && this._state === GET_DATA && head.length !== head.buffer.byteLength) {
+            const dst2 = Buffer.allocUnsafeSlow(n);
+            dst2.set(head);
+            return dst2;
+          }
+          return head;
+        }
+        if (n < head.length) {
+          this._buffers[this._headIndex] = new FastBuffer(
+            head.buffer,
+            head.byteOffset + n,
+            head.length - n
+          );
+          if (!this._fin && !this._compressed && this._state === GET_DATA) {
+            const dst2 = Buffer.allocUnsafeSlow(n);
+            dst2.set(new Uint8Array(head.buffer, head.byteOffset, n));
+            return dst2;
+          }
+          return new FastBuffer(head.buffer, head.byteOffset, n);
+        }
+        let dst;
+        if (!this._fin && !this._compressed && this._state === GET_DATA) {
+          dst = Buffer.allocUnsafeSlow(n);
+        } else {
+          dst = Buffer.allocUnsafe(n);
+        }
+        do {
+          const buf = this._buffers[this._headIndex];
+          const offset = dst.length - n;
+          if (n >= buf.length) {
+            dst.set(buf, offset);
+            this._headIndex++;
+          } else {
+            dst.set(new Uint8Array(buf.buffer, buf.byteOffset, n), offset);
+            this._buffers[this._headIndex] = new FastBuffer(
+              buf.buffer,
+              buf.byteOffset + n,
+              buf.length - n
+            );
+          }
+          n -= buf.length;
+        } while (n > 0);
+        return dst;
+      }
+      /**
+       * Flushes already consumed buffers.
+       *
+       * @private
+       */
+      flushConsumedBuffers() {
+        if (this._headIndex === 0) return;
+        this._buffers.splice(0, this._headIndex);
+        this._headIndex = 0;
+      }
+      /**
+       * Starts the parsing loop.
+       *
+       * @param {Function} cb Callback
+       * @private
+       */
+      startLoop(cb) {
+        this._loop = true;
+        do {
+          switch (this._state) {
+            case GET_INFO:
+              this.getInfo(cb);
+              break;
+            case GET_PAYLOAD_LENGTH_16:
+              this.getPayloadLength16(cb);
+              break;
+            case GET_PAYLOAD_LENGTH_64:
+              this.getPayloadLength64(cb);
+              break;
+            case GET_MASK:
+              this.getMask();
+              break;
+            case GET_DATA:
+              this.getData(cb);
+              break;
+            case INFLATING:
+            case DEFER_EVENT:
+              this.flushConsumedBuffers();
+              this._loop = false;
+              return;
+          }
+        } while (this._loop);
+        this.flushConsumedBuffers();
+        if (!this._errored) cb();
+      }
+      /**
+       * Reads the first two bytes of a frame.
+       *
+       * @param {Function} cb Callback
+       * @private
+       */
+      getInfo(cb) {
+        if (this._bufferedBytes < 2) {
+          this._loop = false;
+          return;
+        }
+        let buf = this._buffers[this._headIndex];
+        if (buf.length > 2) {
+          this._bufferedBytes -= 2;
+          this._buffers[this._headIndex] = new FastBuffer(
+            buf.buffer,
+            buf.byteOffset + 2,
+            buf.length - 2
+          );
+        } else {
+          buf = this.consume(2);
+        }
+        if ((buf[0] & 48) !== 0) {
+          const error62 = this.createError(
+            RangeError,
+            "RSV2 and RSV3 must be clear",
+            true,
+            1002,
+            "WS_ERR_UNEXPECTED_RSV_2_3"
+          );
+          cb(error62);
+          return;
+        }
+        const compressed = (buf[0] & 64) === 64;
+        if (compressed && !this._extensions[PerMessageDeflate2.extensionName]) {
+          const error62 = this.createError(
+            RangeError,
+            "RSV1 must be clear",
+            true,
+            1002,
+            "WS_ERR_UNEXPECTED_RSV_1"
+          );
+          cb(error62);
+          return;
+        }
+        this._fin = (buf[0] & 128) === 128;
+        this._opcode = buf[0] & 15;
+        this._payloadLength = buf[1] & 127;
+        if (this._opcode === 0) {
+          if (compressed) {
+            const error62 = this.createError(
+              RangeError,
+              "RSV1 must be clear",
+              true,
+              1002,
+              "WS_ERR_UNEXPECTED_RSV_1"
+            );
+            cb(error62);
+            return;
+          }
+          if (!this._fragmented) {
+            const error62 = this.createError(
+              RangeError,
+              "invalid opcode 0",
+              true,
+              1002,
+              "WS_ERR_INVALID_OPCODE"
+            );
+            cb(error62);
+            return;
+          }
+          this._opcode = this._fragmented;
+        } else if (this._opcode === 1 || this._opcode === 2) {
+          if (this._fragmented) {
+            const error62 = this.createError(
+              RangeError,
+              `invalid opcode ${this._opcode}`,
+              true,
+              1002,
+              "WS_ERR_INVALID_OPCODE"
+            );
+            cb(error62);
+            return;
+          }
+          this._compressed = compressed;
+        } else if (this._opcode > 7 && this._opcode < 11) {
+          if (!this._fin) {
+            const error62 = this.createError(
+              RangeError,
+              "FIN must be set",
+              true,
+              1002,
+              "WS_ERR_EXPECTED_FIN"
+            );
+            cb(error62);
+            return;
+          }
+          if (compressed) {
+            const error62 = this.createError(
+              RangeError,
+              "RSV1 must be clear",
+              true,
+              1002,
+              "WS_ERR_UNEXPECTED_RSV_1"
+            );
+            cb(error62);
+            return;
+          }
+          if (this._payloadLength > 125 || this._opcode === 8 && this._payloadLength === 1) {
+            const error62 = this.createError(
+              RangeError,
+              `invalid payload length ${this._payloadLength}`,
+              true,
+              1002,
+              "WS_ERR_INVALID_CONTROL_PAYLOAD_LENGTH"
+            );
+            cb(error62);
+            return;
+          }
+        } else {
+          const error62 = this.createError(
+            RangeError,
+            `invalid opcode ${this._opcode}`,
+            true,
+            1002,
+            "WS_ERR_INVALID_OPCODE"
+          );
+          cb(error62);
+          return;
+        }
+        if (!this._fin && !this._fragmented) this._fragmented = this._opcode;
+        this._masked = (buf[1] & 128) === 128;
+        if (this._isServer) {
+          if (!this._masked) {
+            const error62 = this.createError(
+              RangeError,
+              "MASK must be set",
+              true,
+              1002,
+              "WS_ERR_EXPECTED_MASK"
+            );
+            cb(error62);
+            return;
+          }
+        } else if (this._masked) {
+          const error62 = this.createError(
+            RangeError,
+            "MASK must be clear",
+            true,
+            1002,
+            "WS_ERR_UNEXPECTED_MASK"
+          );
+          cb(error62);
+          return;
+        }
+        if (this._payloadLength === 126) this._state = GET_PAYLOAD_LENGTH_16;
+        else if (this._payloadLength === 127) this._state = GET_PAYLOAD_LENGTH_64;
+        else this.haveLength(cb);
+      }
+      /**
+       * Gets extended payload length (7+16).
+       *
+       * @param {Function} cb Callback
+       * @private
+       */
+      getPayloadLength16(cb) {
+        if (this._bufferedBytes < 2) {
+          this._loop = false;
+          return;
+        }
+        this._payloadLength = this.consume(2).readUInt16BE(0);
+        this.haveLength(cb);
+      }
+      /**
+       * Gets extended payload length (7+64).
+       *
+       * @param {Function} cb Callback
+       * @private
+       */
+      getPayloadLength64(cb) {
+        if (this._bufferedBytes < 8) {
+          this._loop = false;
+          return;
+        }
+        const buf = this.consume(8);
+        const num = buf.readUInt32BE(0);
+        if (num > Math.pow(2, 53 - 32) - 1) {
+          const error62 = this.createError(
+            RangeError,
+            "Unsupported WebSocket frame: payload length > 2^53 - 1",
+            false,
+            1009,
+            "WS_ERR_UNSUPPORTED_DATA_PAYLOAD_LENGTH"
+          );
+          cb(error62);
+          return;
+        }
+        this._payloadLength = num * Math.pow(2, 32) + buf.readUInt32BE(4);
+        this.haveLength(cb);
+      }
+      /**
+       * Payload length has been read.
+       *
+       * @param {Function} cb Callback
+       * @private
+       */
+      haveLength(cb) {
+        if (this._payloadLength && this._opcode < 8) {
+          this._totalPayloadLength += this._payloadLength;
+          if (this._totalPayloadLength > this._maxPayload && this._maxPayload > 0) {
+            const error62 = this.createError(
+              RangeError,
+              "Max payload size exceeded",
+              false,
+              1009,
+              "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH"
+            );
+            cb(error62);
+            return;
+          }
+        }
+        if (this._masked) this._state = GET_MASK;
+        else this._state = GET_DATA;
+      }
+      /**
+       * Reads mask bytes.
+       *
+       * @private
+       */
+      getMask() {
+        if (this._bufferedBytes < 4) {
+          this._loop = false;
+          return;
+        }
+        this._mask = this.consume(4);
+        this._state = GET_DATA;
+      }
+      /**
+       * Reads data bytes.
+       *
+       * @param {Function} cb Callback
+       * @private
+       */
+      getData(cb) {
+        let data = EMPTY_BUFFER;
+        if (this._payloadLength) {
+          if (this._bufferedBytes < this._payloadLength) {
+            this._loop = false;
+            return;
+          }
+          data = this.consume(this._payloadLength);
+          if (this._masked && (this._mask[0] | this._mask[1] | this._mask[2] | this._mask[3]) !== 0) {
+            unmask(data, this._mask);
+          }
+        }
+        this._mask = void 0;
+        if (this._opcode > 7) {
+          this.controlMessage(data, cb);
+          return;
+        }
+        if (this._maxFragments > 0 && ++this._numFragments > this._maxFragments) {
+          const error62 = this.createError(
+            RangeError,
+            "Too many message fragments",
+            false,
+            1008,
+            "WS_ERR_TOO_MANY_BUFFERED_PARTS"
+          );
+          cb(error62);
+          return;
+        }
+        if (this._compressed) {
+          this._state = INFLATING;
+          this.decompress(data, cb);
+          return;
+        }
+        if (data.length) {
+          this._messageLength = this._totalPayloadLength;
+          this._fragments.push(data);
+        }
+        this.dataMessage(cb);
+      }
+      /**
+       * Decompresses data.
+       *
+       * @param {Buffer} data Compressed data
+       * @param {Function} cb Callback
+       * @private
+       */
+      decompress(data, cb) {
+        const perMessageDeflate = this._extensions[PerMessageDeflate2.extensionName];
+        perMessageDeflate.decompress(data, this._fin, (err, buf) => {
+          if (err) return cb(err);
+          if (buf.length) {
+            this._messageLength += buf.length;
+            if (this._messageLength > this._maxPayload && this._maxPayload > 0) {
+              const error62 = this.createError(
+                RangeError,
+                "Max payload size exceeded",
+                false,
+                1009,
+                "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH"
+              );
+              cb(error62);
+              return;
+            }
+            this._fragments.push(buf);
+          }
+          this.dataMessage(cb);
+          if (this._state === GET_INFO) this.startLoop(cb);
+        });
+      }
+      /**
+       * Handles a data message.
+       *
+       * @param {Function} cb Callback
+       * @private
+       */
+      dataMessage(cb) {
+        if (!this._fin) {
+          this._state = GET_INFO;
+          return;
+        }
+        const messageLength = this._messageLength;
+        const fragments = this._fragments;
+        this._totalPayloadLength = 0;
+        this._messageLength = 0;
+        this._fragmented = 0;
+        this._numFragments = 0;
+        this._fragments = [];
+        if (this._opcode === 2) {
+          let data;
+          if (this._binaryType === "nodebuffer") {
+            data = concat(fragments, messageLength);
+          } else if (this._binaryType === "arraybuffer") {
+            data = toArrayBuffer(concat(fragments, messageLength));
+          } else if (this._binaryType === "blob") {
+            data = new Blob(fragments);
+          } else {
+            data = fragments;
+          }
+          if (this._allowSynchronousEvents) {
+            this.emit("message", data, true);
+            this._state = GET_INFO;
+          } else {
+            this._state = DEFER_EVENT;
+            setImmediate(() => {
+              this.emit("message", data, true);
+              this._state = GET_INFO;
+              this.startLoop(cb);
+            });
+          }
+        } else {
+          const buf = concat(fragments, messageLength);
+          if (!this._skipUTF8Validation && !isValidUTF8(buf)) {
+            const error62 = this.createError(
+              Error,
+              "invalid UTF-8 sequence",
+              true,
+              1007,
+              "WS_ERR_INVALID_UTF8"
+            );
+            cb(error62);
+            return;
+          }
+          if (this._state === INFLATING || this._allowSynchronousEvents) {
+            this.emit("message", buf, false);
+            this._state = GET_INFO;
+          } else {
+            this._state = DEFER_EVENT;
+            setImmediate(() => {
+              this.emit("message", buf, false);
+              this._state = GET_INFO;
+              this.startLoop(cb);
+            });
+          }
+        }
+      }
+      /**
+       * Handles a control message.
+       *
+       * @param {Buffer} data Data to handle
+       * @return {(Error|RangeError|undefined)} A possible error
+       * @private
+       */
+      controlMessage(data, cb) {
+        if (this._opcode === 8) {
+          if (data.length === 0) {
+            this._loop = false;
+            this.emit("conclude", 1005, EMPTY_BUFFER);
+            this.end();
+          } else {
+            const code = data.readUInt16BE(0);
+            if (!isValidStatusCode(code)) {
+              const error62 = this.createError(
+                RangeError,
+                `invalid status code ${code}`,
+                true,
+                1002,
+                "WS_ERR_INVALID_CLOSE_CODE"
+              );
+              cb(error62);
+              return;
+            }
+            const buf = new FastBuffer(
+              data.buffer,
+              data.byteOffset + 2,
+              data.length - 2
+            );
+            if (!this._skipUTF8Validation && !isValidUTF8(buf)) {
+              const error62 = this.createError(
+                Error,
+                "invalid UTF-8 sequence",
+                true,
+                1007,
+                "WS_ERR_INVALID_UTF8"
+              );
+              cb(error62);
+              return;
+            }
+            this._loop = false;
+            this.emit("conclude", code, buf);
+            this.end();
+          }
+          this._state = GET_INFO;
+          return;
+        }
+        if (this._allowSynchronousEvents) {
+          this.emit(this._opcode === 9 ? "ping" : "pong", data);
+          this._state = GET_INFO;
+        } else {
+          this._state = DEFER_EVENT;
+          setImmediate(() => {
+            this.emit(this._opcode === 9 ? "ping" : "pong", data);
+            this._state = GET_INFO;
+            this.startLoop(cb);
+          });
+        }
+      }
+      /**
+       * Builds an error object.
+       *
+       * @param {function(new:Error|RangeError)} ErrorCtor The error constructor
+       * @param {String} message The error message
+       * @param {Boolean} prefix Specifies whether or not to add a default prefix to
+       *     `message`
+       * @param {Number} statusCode The status code
+       * @param {String} errorCode The exposed error code
+       * @return {(Error|RangeError)} The error
+       * @private
+       */
+      createError(ErrorCtor, message, prefix, statusCode, errorCode) {
+        this._loop = false;
+        this._errored = true;
+        const err = new ErrorCtor(
+          prefix ? `Invalid WebSocket frame: ${message}` : message
+        );
+        Error.captureStackTrace(err, this.createError);
+        err.code = errorCode;
+        err[kStatusCode] = statusCode;
+        return err;
+      }
+    };
+    module2.exports = Receiver2;
+  }
+});
+
+// node_modules/ws/lib/sender.js
+var require_sender = __commonJS({
+  "node_modules/ws/lib/sender.js"(exports2, module2) {
+    "use strict";
+    var { Duplex } = require("stream");
+    var { randomFillSync } = require("crypto");
+    var {
+      types: { isUint8Array }
+    } = require("util");
+    var PerMessageDeflate2 = require_permessage_deflate();
+    var { EMPTY_BUFFER, kWebSocket, NOOP } = require_constants();
+    var { isBlob, isValidStatusCode } = require_validation2();
+    var { mask: applyMask, toBuffer } = require_buffer_util();
+    var kByteLength = /* @__PURE__ */ Symbol("kByteLength");
+    var maskBuffer = Buffer.alloc(4);
+    var RANDOM_POOL_SIZE = 8 * 1024;
+    var randomPool;
+    var randomPoolPointer = RANDOM_POOL_SIZE;
+    var DEFAULT = 0;
+    var DEFLATING = 1;
+    var GET_BLOB_DATA = 2;
+    var Sender2 = class _Sender {
+      /**
+       * Creates a Sender instance.
+       *
+       * @param {Duplex} socket The connection socket
+       * @param {Object} [extensions] An object containing the negotiated extensions
+       * @param {Function} [generateMask] The function used to generate the masking
+       *     key
+       */
+      constructor(socket, extensions, generateMask) {
+        this._extensions = extensions || {};
+        if (generateMask) {
+          this._generateMask = generateMask;
+          this._maskBuffer = Buffer.alloc(4);
+        }
+        this._socket = socket;
+        this._firstFragment = true;
+        this._compress = false;
+        this._bufferedBytes = 0;
+        this._queue = [];
+        this._state = DEFAULT;
+        this.onerror = NOOP;
+        this[kWebSocket] = void 0;
+      }
+      /**
+       * Frames a piece of data according to the HyBi WebSocket protocol.
+       *
+       * @param {(Buffer|String)} data The data to frame
+       * @param {Object} options Options object
+       * @param {Boolean} [options.fin=false] Specifies whether or not to set the
+       *     FIN bit
+       * @param {Function} [options.generateMask] The function used to generate the
+       *     masking key
+       * @param {Boolean} [options.mask=false] Specifies whether or not to mask
+       *     `data`
+       * @param {Buffer} [options.maskBuffer] The buffer used to store the masking
+       *     key
+       * @param {Number} options.opcode The opcode
+       * @param {Boolean} [options.readOnly=false] Specifies whether `data` can be
+       *     modified
+       * @param {Boolean} [options.rsv1=false] Specifies whether or not to set the
+       *     RSV1 bit
+       * @return {(Buffer|String)[]} The framed data
+       * @public
+       */
+      static frame(data, options) {
+        let mask;
+        let merge2 = false;
+        let offset = 2;
+        let skipMasking = false;
+        if (options.mask) {
+          mask = options.maskBuffer || maskBuffer;
+          if (options.generateMask) {
+            options.generateMask(mask);
+          } else {
+            if (randomPoolPointer === RANDOM_POOL_SIZE) {
+              if (randomPool === void 0) {
+                randomPool = Buffer.alloc(RANDOM_POOL_SIZE);
+              }
+              randomFillSync(randomPool, 0, RANDOM_POOL_SIZE);
+              randomPoolPointer = 0;
+            }
+            mask[0] = randomPool[randomPoolPointer++];
+            mask[1] = randomPool[randomPoolPointer++];
+            mask[2] = randomPool[randomPoolPointer++];
+            mask[3] = randomPool[randomPoolPointer++];
+          }
+          skipMasking = (mask[0] | mask[1] | mask[2] | mask[3]) === 0;
+          offset = 6;
+        }
+        let dataLength;
+        if (typeof data === "string") {
+          if ((!options.mask || skipMasking) && options[kByteLength] !== void 0) {
+            dataLength = options[kByteLength];
+          } else {
+            data = Buffer.from(data);
+            dataLength = data.length;
+          }
+        } else {
+          dataLength = data.length;
+          merge2 = options.mask && options.readOnly && !skipMasking;
+        }
+        let payloadLength = dataLength;
+        if (dataLength >= 65536) {
+          offset += 8;
+          payloadLength = 127;
+        } else if (dataLength > 125) {
+          offset += 2;
+          payloadLength = 126;
+        }
+        const target = Buffer.allocUnsafe(merge2 ? dataLength + offset : offset);
+        target[0] = options.fin ? options.opcode | 128 : options.opcode;
+        if (options.rsv1) target[0] |= 64;
+        target[1] = payloadLength;
+        if (payloadLength === 126) {
+          target.writeUInt16BE(dataLength, 2);
+        } else if (payloadLength === 127) {
+          target[2] = target[3] = 0;
+          target.writeUIntBE(dataLength, 4, 6);
+        }
+        if (!options.mask) {
+          return dataLength ? [target, data] : [target];
+        }
+        target[1] |= 128;
+        target[offset - 4] = mask[0];
+        target[offset - 3] = mask[1];
+        target[offset - 2] = mask[2];
+        target[offset - 1] = mask[3];
+        if (!dataLength) return [target];
+        if (skipMasking) return [target, data];
+        if (merge2) {
+          applyMask(data, mask, target, offset, dataLength);
+          return [target];
+        }
+        applyMask(data, mask, data, 0, dataLength);
+        return [target, data];
+      }
+      /**
+       * Sends a close message to the other peer.
+       *
+       * @param {Number} [code] The status code component of the body
+       * @param {(String|Buffer)} [data] The message component of the body
+       * @param {Boolean} [mask=false] Specifies whether or not to mask the message
+       * @param {Function} [cb] Callback
+       * @public
+       */
+      close(code, data, mask, cb) {
+        let buf;
+        if (code === void 0) {
+          buf = EMPTY_BUFFER;
+        } else if (typeof code !== "number" || !isValidStatusCode(code)) {
+          throw new TypeError("First argument must be a valid error code number");
+        } else if (data === void 0 || !data.length) {
+          buf = Buffer.allocUnsafe(2);
+          buf.writeUInt16BE(code, 0);
+        } else {
+          const length = Buffer.byteLength(data);
+          if (length > 123) {
+            throw new RangeError("The message must not be greater than 123 bytes");
+          }
+          buf = Buffer.allocUnsafe(2 + length);
+          buf.writeUInt16BE(code, 0);
+          if (typeof data === "string") {
+            buf.write(data, 2);
+          } else if (isUint8Array(data)) {
+            buf.set(data, 2);
+          } else {
+            throw new TypeError("Second argument must be a string or a Uint8Array");
+          }
+        }
+        const options = {
+          [kByteLength]: buf.length,
+          fin: true,
+          generateMask: this._generateMask,
+          mask,
+          maskBuffer: this._maskBuffer,
+          opcode: 8,
+          readOnly: false,
+          rsv1: false
+        };
+        if (this._state !== DEFAULT) {
+          this.enqueue([this.dispatch, buf, false, options, cb]);
+        } else {
+          this.sendFrame(_Sender.frame(buf, options), cb);
+        }
+      }
+      /**
+       * Sends a ping message to the other peer.
+       *
+       * @param {*} data The message to send
+       * @param {Boolean} [mask=false] Specifies whether or not to mask `data`
+       * @param {Function} [cb] Callback
+       * @public
+       */
+      ping(data, mask, cb) {
+        let byteLength;
+        let readOnly;
+        if (typeof data === "string") {
+          byteLength = Buffer.byteLength(data);
+          readOnly = false;
+        } else if (isBlob(data)) {
+          byteLength = data.size;
+          readOnly = false;
+        } else {
+          data = toBuffer(data);
+          byteLength = data.length;
+          readOnly = toBuffer.readOnly;
+        }
+        if (byteLength > 125) {
+          throw new RangeError("The data size must not be greater than 125 bytes");
+        }
+        const options = {
+          [kByteLength]: byteLength,
+          fin: true,
+          generateMask: this._generateMask,
+          mask,
+          maskBuffer: this._maskBuffer,
+          opcode: 9,
+          readOnly,
+          rsv1: false
+        };
+        if (isBlob(data)) {
+          if (this._state !== DEFAULT) {
+            this.enqueue([this.getBlobData, data, false, options, cb]);
+          } else {
+            this.getBlobData(data, false, options, cb);
+          }
+        } else if (this._state !== DEFAULT) {
+          this.enqueue([this.dispatch, data, false, options, cb]);
+        } else {
+          this.sendFrame(_Sender.frame(data, options), cb);
+        }
+      }
+      /**
+       * Sends a pong message to the other peer.
+       *
+       * @param {*} data The message to send
+       * @param {Boolean} [mask=false] Specifies whether or not to mask `data`
+       * @param {Function} [cb] Callback
+       * @public
+       */
+      pong(data, mask, cb) {
+        let byteLength;
+        let readOnly;
+        if (typeof data === "string") {
+          byteLength = Buffer.byteLength(data);
+          readOnly = false;
+        } else if (isBlob(data)) {
+          byteLength = data.size;
+          readOnly = false;
+        } else {
+          data = toBuffer(data);
+          byteLength = data.length;
+          readOnly = toBuffer.readOnly;
+        }
+        if (byteLength > 125) {
+          throw new RangeError("The data size must not be greater than 125 bytes");
+        }
+        const options = {
+          [kByteLength]: byteLength,
+          fin: true,
+          generateMask: this._generateMask,
+          mask,
+          maskBuffer: this._maskBuffer,
+          opcode: 10,
+          readOnly,
+          rsv1: false
+        };
+        if (isBlob(data)) {
+          if (this._state !== DEFAULT) {
+            this.enqueue([this.getBlobData, data, false, options, cb]);
+          } else {
+            this.getBlobData(data, false, options, cb);
+          }
+        } else if (this._state !== DEFAULT) {
+          this.enqueue([this.dispatch, data, false, options, cb]);
+        } else {
+          this.sendFrame(_Sender.frame(data, options), cb);
+        }
+      }
+      /**
+       * Sends a data message to the other peer.
+       *
+       * @param {*} data The message to send
+       * @param {Object} options Options object
+       * @param {Boolean} [options.binary=false] Specifies whether `data` is binary
+       *     or text
+       * @param {Boolean} [options.compress=false] Specifies whether or not to
+       *     compress `data`
+       * @param {Boolean} [options.fin=false] Specifies whether the fragment is the
+       *     last one
+       * @param {Boolean} [options.mask=false] Specifies whether or not to mask
+       *     `data`
+       * @param {Function} [cb] Callback
+       * @public
+       */
+      send(data, options, cb) {
+        const perMessageDeflate = this._extensions[PerMessageDeflate2.extensionName];
+        let opcode = options.binary ? 2 : 1;
+        let rsv1 = options.compress;
+        let byteLength;
+        let readOnly;
+        if (typeof data === "string") {
+          byteLength = Buffer.byteLength(data);
+          readOnly = false;
+        } else if (isBlob(data)) {
+          byteLength = data.size;
+          readOnly = false;
+        } else {
+          data = toBuffer(data);
+          byteLength = data.length;
+          readOnly = toBuffer.readOnly;
+        }
+        if (this._firstFragment) {
+          this._firstFragment = false;
+          if (rsv1 && perMessageDeflate && perMessageDeflate.params[perMessageDeflate._isServer ? "server_no_context_takeover" : "client_no_context_takeover"]) {
+            rsv1 = byteLength >= perMessageDeflate._threshold;
+          }
+          this._compress = rsv1;
+        } else {
+          rsv1 = false;
+          opcode = 0;
+        }
+        if (options.fin) this._firstFragment = true;
+        const opts = {
+          [kByteLength]: byteLength,
+          fin: options.fin,
+          generateMask: this._generateMask,
+          mask: options.mask,
+          maskBuffer: this._maskBuffer,
+          opcode,
+          readOnly,
+          rsv1
+        };
+        if (isBlob(data)) {
+          if (this._state !== DEFAULT) {
+            this.enqueue([this.getBlobData, data, this._compress, opts, cb]);
+          } else {
+            this.getBlobData(data, this._compress, opts, cb);
+          }
+        } else if (this._state !== DEFAULT) {
+          this.enqueue([this.dispatch, data, this._compress, opts, cb]);
+        } else {
+          this.dispatch(data, this._compress, opts, cb);
+        }
+      }
+      /**
+       * Gets the contents of a blob as binary data.
+       *
+       * @param {Blob} blob The blob
+       * @param {Boolean} [compress=false] Specifies whether or not to compress
+       *     the data
+       * @param {Object} options Options object
+       * @param {Boolean} [options.fin=false] Specifies whether or not to set the
+       *     FIN bit
+       * @param {Function} [options.generateMask] The function used to generate the
+       *     masking key
+       * @param {Boolean} [options.mask=false] Specifies whether or not to mask
+       *     `data`
+       * @param {Buffer} [options.maskBuffer] The buffer used to store the masking
+       *     key
+       * @param {Number} options.opcode The opcode
+       * @param {Boolean} [options.readOnly=false] Specifies whether `data` can be
+       *     modified
+       * @param {Boolean} [options.rsv1=false] Specifies whether or not to set the
+       *     RSV1 bit
+       * @param {Function} [cb] Callback
+       * @private
+       */
+      getBlobData(blob, compress, options, cb) {
+        this._bufferedBytes += options[kByteLength];
+        this._state = GET_BLOB_DATA;
+        blob.arrayBuffer().then((arrayBuffer) => {
+          if (this._socket.destroyed) {
+            const err = new Error(
+              "The socket was closed while the blob was being read"
+            );
+            process.nextTick(callCallbacks, this, err, cb);
+            return;
+          }
+          this._bufferedBytes -= options[kByteLength];
+          const data = toBuffer(arrayBuffer);
+          if (!compress) {
+            this._state = DEFAULT;
+            this.sendFrame(_Sender.frame(data, options), cb);
+            this.dequeue();
+          } else {
+            this.dispatch(data, compress, options, cb);
+          }
+        }).catch((err) => {
+          process.nextTick(onError, this, err, cb);
+        });
+      }
+      /**
+       * Dispatches a message.
+       *
+       * @param {(Buffer|String)} data The message to send
+       * @param {Boolean} [compress=false] Specifies whether or not to compress
+       *     `data`
+       * @param {Object} options Options object
+       * @param {Boolean} [options.fin=false] Specifies whether or not to set the
+       *     FIN bit
+       * @param {Function} [options.generateMask] The function used to generate the
+       *     masking key
+       * @param {Boolean} [options.mask=false] Specifies whether or not to mask
+       *     `data`
+       * @param {Buffer} [options.maskBuffer] The buffer used to store the masking
+       *     key
+       * @param {Number} options.opcode The opcode
+       * @param {Boolean} [options.readOnly=false] Specifies whether `data` can be
+       *     modified
+       * @param {Boolean} [options.rsv1=false] Specifies whether or not to set the
+       *     RSV1 bit
+       * @param {Function} [cb] Callback
+       * @private
+       */
+      dispatch(data, compress, options, cb) {
+        if (!compress) {
+          this.sendFrame(_Sender.frame(data, options), cb);
+          return;
+        }
+        const perMessageDeflate = this._extensions[PerMessageDeflate2.extensionName];
+        this._bufferedBytes += options[kByteLength];
+        this._state = DEFLATING;
+        perMessageDeflate.compress(data, options.fin, (_, buf) => {
+          if (this._socket.destroyed) {
+            const err = new Error(
+              "The socket was closed while data was being compressed"
+            );
+            callCallbacks(this, err, cb);
+            return;
+          }
+          this._bufferedBytes -= options[kByteLength];
+          this._state = DEFAULT;
+          options.readOnly = false;
+          this.sendFrame(_Sender.frame(buf, options), cb);
+          this.dequeue();
+        });
+      }
+      /**
+       * Executes queued send operations.
+       *
+       * @private
+       */
+      dequeue() {
+        while (this._state === DEFAULT && this._queue.length) {
+          const params = this._queue.shift();
+          this._bufferedBytes -= params[3][kByteLength];
+          Reflect.apply(params[0], this, params.slice(1));
+        }
+      }
+      /**
+       * Enqueues a send operation.
+       *
+       * @param {Array} params Send operation parameters.
+       * @private
+       */
+      enqueue(params) {
+        this._bufferedBytes += params[3][kByteLength];
+        this._queue.push(params);
+      }
+      /**
+       * Sends a frame.
+       *
+       * @param {(Buffer | String)[]} list The frame to send
+       * @param {Function} [cb] Callback
+       * @private
+       */
+      sendFrame(list, cb) {
+        if (list.length === 2) {
+          this._socket.cork();
+          this._socket.write(list[0]);
+          this._socket.write(list[1], cb);
+          this._socket.uncork();
+        } else {
+          this._socket.write(list[0], cb);
+        }
+      }
+    };
+    module2.exports = Sender2;
+    function callCallbacks(sender, err, cb) {
+      if (typeof cb === "function") cb(err);
+      for (let i = 0; i < sender._queue.length; i++) {
+        const params = sender._queue[i];
+        const callback = params[params.length - 1];
+        if (typeof callback === "function") callback(err);
+      }
+    }
+    function onError(sender, err, cb) {
+      callCallbacks(sender, err, cb);
+      sender.onerror(err);
+    }
+  }
+});
+
+// node_modules/ws/lib/event-target.js
+var require_event_target = __commonJS({
+  "node_modules/ws/lib/event-target.js"(exports2, module2) {
+    "use strict";
+    var { kForOnEventAttribute, kListener } = require_constants();
+    var kCode = /* @__PURE__ */ Symbol("kCode");
+    var kData = /* @__PURE__ */ Symbol("kData");
+    var kError = /* @__PURE__ */ Symbol("kError");
+    var kMessage = /* @__PURE__ */ Symbol("kMessage");
+    var kReason = /* @__PURE__ */ Symbol("kReason");
+    var kTarget = /* @__PURE__ */ Symbol("kTarget");
+    var kType = /* @__PURE__ */ Symbol("kType");
+    var kWasClean = /* @__PURE__ */ Symbol("kWasClean");
+    var Event = class {
+      /**
+       * Create a new `Event`.
+       *
+       * @param {String} type The name of the event
+       * @throws {TypeError} If the `type` argument is not specified
+       */
+      constructor(type) {
+        this[kTarget] = null;
+        this[kType] = type;
+      }
+      /**
+       * @type {*}
+       */
+      get target() {
+        return this[kTarget];
+      }
+      /**
+       * @type {String}
+       */
+      get type() {
+        return this[kType];
+      }
+    };
+    Object.defineProperty(Event.prototype, "target", { enumerable: true });
+    Object.defineProperty(Event.prototype, "type", { enumerable: true });
+    var CloseEvent = class extends Event {
+      /**
+       * Create a new `CloseEvent`.
+       *
+       * @param {String} type The name of the event
+       * @param {Object} [options] A dictionary object that allows for setting
+       *     attributes via object members of the same name
+       * @param {Number} [options.code=0] The status code explaining why the
+       *     connection was closed
+       * @param {String} [options.reason=''] A human-readable string explaining why
+       *     the connection was closed
+       * @param {Boolean} [options.wasClean=false] Indicates whether or not the
+       *     connection was cleanly closed
+       */
+      constructor(type, options = {}) {
+        super(type);
+        this[kCode] = options.code === void 0 ? 0 : options.code;
+        this[kReason] = options.reason === void 0 ? "" : options.reason;
+        this[kWasClean] = options.wasClean === void 0 ? false : options.wasClean;
+      }
+      /**
+       * @type {Number}
+       */
+      get code() {
+        return this[kCode];
+      }
+      /**
+       * @type {String}
+       */
+      get reason() {
+        return this[kReason];
+      }
+      /**
+       * @type {Boolean}
+       */
+      get wasClean() {
+        return this[kWasClean];
+      }
+    };
+    Object.defineProperty(CloseEvent.prototype, "code", { enumerable: true });
+    Object.defineProperty(CloseEvent.prototype, "reason", { enumerable: true });
+    Object.defineProperty(CloseEvent.prototype, "wasClean", { enumerable: true });
+    var ErrorEvent = class extends Event {
+      /**
+       * Create a new `ErrorEvent`.
+       *
+       * @param {String} type The name of the event
+       * @param {Object} [options] A dictionary object that allows for setting
+       *     attributes via object members of the same name
+       * @param {*} [options.error=null] The error that generated this event
+       * @param {String} [options.message=''] The error message
+       */
+      constructor(type, options = {}) {
+        super(type);
+        this[kError] = options.error === void 0 ? null : options.error;
+        this[kMessage] = options.message === void 0 ? "" : options.message;
+      }
+      /**
+       * @type {*}
+       */
+      get error() {
+        return this[kError];
+      }
+      /**
+       * @type {String}
+       */
+      get message() {
+        return this[kMessage];
+      }
+    };
+    Object.defineProperty(ErrorEvent.prototype, "error", { enumerable: true });
+    Object.defineProperty(ErrorEvent.prototype, "message", { enumerable: true });
+    var MessageEvent = class extends Event {
+      /**
+       * Create a new `MessageEvent`.
+       *
+       * @param {String} type The name of the event
+       * @param {Object} [options] A dictionary object that allows for setting
+       *     attributes via object members of the same name
+       * @param {*} [options.data=null] The message content
+       */
+      constructor(type, options = {}) {
+        super(type);
+        this[kData] = options.data === void 0 ? null : options.data;
+      }
+      /**
+       * @type {*}
+       */
+      get data() {
+        return this[kData];
+      }
+    };
+    Object.defineProperty(MessageEvent.prototype, "data", { enumerable: true });
+    var EventTarget = {
+      /**
+       * Register an event listener.
+       *
+       * @param {String} type A string representing the event type to listen for
+       * @param {(Function|Object)} handler The listener to add
+       * @param {Object} [options] An options object specifies characteristics about
+       *     the event listener
+       * @param {Boolean} [options.once=false] A `Boolean` indicating that the
+       *     listener should be invoked at most once after being added. If `true`,
+       *     the listener would be automatically removed when invoked.
+       * @public
+       */
+      addEventListener(type, handler, options = {}) {
+        for (const listener of this.listeners(type)) {
+          if (!options[kForOnEventAttribute] && listener[kListener] === handler && !listener[kForOnEventAttribute]) {
+            return;
+          }
+        }
+        let wrapper;
+        if (type === "message") {
+          wrapper = function onMessage(data, isBinary) {
+            const event = new MessageEvent("message", {
+              data: isBinary ? data : data.toString()
+            });
+            event[kTarget] = this;
+            callListener(handler, this, event);
+          };
+        } else if (type === "close") {
+          wrapper = function onClose(code, message) {
+            const event = new CloseEvent("close", {
+              code,
+              reason: message.toString(),
+              wasClean: this._closeFrameReceived && this._closeFrameSent
+            });
+            event[kTarget] = this;
+            callListener(handler, this, event);
+          };
+        } else if (type === "error") {
+          wrapper = function onError(error62) {
+            const event = new ErrorEvent("error", {
+              error: error62,
+              message: error62.message
+            });
+            event[kTarget] = this;
+            callListener(handler, this, event);
+          };
+        } else if (type === "open") {
+          wrapper = function onOpen() {
+            const event = new Event("open");
+            event[kTarget] = this;
+            callListener(handler, this, event);
+          };
+        } else {
+          return;
+        }
+        wrapper[kForOnEventAttribute] = !!options[kForOnEventAttribute];
+        wrapper[kListener] = handler;
+        if (options.once) {
+          this.once(type, wrapper);
+        } else {
+          this.on(type, wrapper);
+        }
+      },
+      /**
+       * Remove an event listener.
+       *
+       * @param {String} type A string representing the event type to remove
+       * @param {(Function|Object)} handler The listener to remove
+       * @public
+       */
+      removeEventListener(type, handler) {
+        for (const listener of this.listeners(type)) {
+          if (listener[kListener] === handler && !listener[kForOnEventAttribute]) {
+            this.removeListener(type, listener);
+            break;
+          }
+        }
+      }
+    };
+    module2.exports = {
+      CloseEvent,
+      ErrorEvent,
+      Event,
+      EventTarget,
+      MessageEvent
+    };
+    function callListener(listener, thisArg, event) {
+      if (typeof listener === "object" && listener.handleEvent) {
+        listener.handleEvent.call(listener, event);
+      } else {
+        listener.call(thisArg, event);
+      }
+    }
+  }
+});
+
+// node_modules/ws/lib/extension.js
+var require_extension = __commonJS({
+  "node_modules/ws/lib/extension.js"(exports2, module2) {
+    "use strict";
+    var { tokenChars } = require_validation2();
+    function push(dest, name, elem) {
+      if (dest[name] === void 0) dest[name] = [elem];
+      else dest[name].push(elem);
+    }
+    function parse3(header) {
+      const offers = /* @__PURE__ */ Object.create(null);
+      let params = /* @__PURE__ */ Object.create(null);
+      let mustUnescape = false;
+      let isEscaping = false;
+      let inQuotes = false;
+      let extensionName;
+      let paramName;
+      let start = -1;
+      let code = -1;
+      let end = -1;
+      let i = 0;
+      for (; i < header.length; i++) {
+        code = header.charCodeAt(i);
+        if (extensionName === void 0) {
+          if (end === -1 && tokenChars[code] === 1) {
+            if (start === -1) start = i;
+          } else if (i !== 0 && (code === 32 || code === 9)) {
+            if (end === -1 && start !== -1) end = i;
+          } else if (code === 59 || code === 44) {
+            if (start === -1) {
+              throw new SyntaxError(`Unexpected character at index ${i}`);
+            }
+            if (end === -1) end = i;
+            const name = header.slice(start, end);
+            if (code === 44) {
+              push(offers, name, params);
+              params = /* @__PURE__ */ Object.create(null);
+            } else {
+              extensionName = name;
+            }
+            start = end = -1;
+          } else {
+            throw new SyntaxError(`Unexpected character at index ${i}`);
+          }
+        } else if (paramName === void 0) {
+          if (end === -1 && tokenChars[code] === 1) {
+            if (start === -1) start = i;
+          } else if (code === 32 || code === 9) {
+            if (end === -1 && start !== -1) end = i;
+          } else if (code === 59 || code === 44) {
+            if (start === -1) {
+              throw new SyntaxError(`Unexpected character at index ${i}`);
+            }
+            if (end === -1) end = i;
+            push(params, header.slice(start, end), true);
+            if (code === 44) {
+              push(offers, extensionName, params);
+              params = /* @__PURE__ */ Object.create(null);
+              extensionName = void 0;
+            }
+            start = end = -1;
+          } else if (code === 61 && start !== -1 && end === -1) {
+            paramName = header.slice(start, i);
+            start = end = -1;
+          } else {
+            throw new SyntaxError(`Unexpected character at index ${i}`);
+          }
+        } else {
+          if (isEscaping) {
+            if (tokenChars[code] !== 1) {
+              throw new SyntaxError(`Unexpected character at index ${i}`);
+            }
+            if (start === -1) start = i;
+            else if (!mustUnescape) mustUnescape = true;
+            isEscaping = false;
+          } else if (inQuotes) {
+            if (tokenChars[code] === 1) {
+              if (start === -1) start = i;
+            } else if (code === 34 && start !== -1) {
+              inQuotes = false;
+              end = i;
+            } else if (code === 92) {
+              isEscaping = true;
+            } else {
+              throw new SyntaxError(`Unexpected character at index ${i}`);
+            }
+          } else if (code === 34 && header.charCodeAt(i - 1) === 61) {
+            inQuotes = true;
+          } else if (end === -1 && tokenChars[code] === 1) {
+            if (start === -1) start = i;
+          } else if (start !== -1 && (code === 32 || code === 9)) {
+            if (end === -1) end = i;
+          } else if (code === 59 || code === 44) {
+            if (start === -1) {
+              throw new SyntaxError(`Unexpected character at index ${i}`);
+            }
+            if (end === -1) end = i;
+            let value = header.slice(start, end);
+            if (mustUnescape) {
+              value = value.replace(/\\/g, "");
+              mustUnescape = false;
+            }
+            push(params, paramName, value);
+            if (code === 44) {
+              push(offers, extensionName, params);
+              params = /* @__PURE__ */ Object.create(null);
+              extensionName = void 0;
+            }
+            paramName = void 0;
+            start = end = -1;
+          } else {
+            throw new SyntaxError(`Unexpected character at index ${i}`);
+          }
+        }
+      }
+      if (start === -1 || inQuotes || code === 32 || code === 9) {
+        throw new SyntaxError("Unexpected end of input");
+      }
+      if (end === -1) end = i;
+      const token2 = header.slice(start, end);
+      if (extensionName === void 0) {
+        push(offers, token2, params);
+      } else {
+        if (paramName === void 0) {
+          push(params, token2, true);
+        } else if (mustUnescape) {
+          push(params, paramName, token2.replace(/\\/g, ""));
+        } else {
+          push(params, paramName, token2);
+        }
+        push(offers, extensionName, params);
+      }
+      return offers;
+    }
+    function format(extensions) {
+      return Object.keys(extensions).map((extension2) => {
+        let configurations = extensions[extension2];
+        if (!Array.isArray(configurations)) configurations = [configurations];
+        return configurations.map((params) => {
+          return [extension2].concat(
+            Object.keys(params).map((k) => {
+              let values = params[k];
+              if (!Array.isArray(values)) values = [values];
+              return values.map((v) => v === true ? k : `${k}=${v}`).join("; ");
+            })
+          ).join("; ");
+        }).join(", ");
+      }).join(", ");
+    }
+    module2.exports = { format, parse: parse3 };
+  }
+});
+
+// node_modules/ws/lib/websocket.js
+var require_websocket = __commonJS({
+  "node_modules/ws/lib/websocket.js"(exports2, module2) {
+    "use strict";
+    var EventEmitter = require("events");
+    var https = require("https");
+    var http = require("http");
+    var net = require("net");
+    var querystring = require("querystring");
+    var tls = require("tls");
+    var { randomBytes: randomBytes2, createHash } = require("crypto");
+    var { Duplex, Readable } = require("stream");
+    var { URL: URL2 } = require("url");
+    var PerMessageDeflate2 = require_permessage_deflate();
+    var Receiver2 = require_receiver();
+    var Sender2 = require_sender();
+    var { isBlob } = require_validation2();
+    var {
+      BINARY_TYPES,
+      CLOSE_TIMEOUT,
+      EMPTY_BUFFER,
+      GUID,
+      kForOnEventAttribute,
+      kListener,
+      kStatusCode,
+      kWebSocket,
+      NOOP
+    } = require_constants();
+    var {
+      EventTarget: { addEventListener, removeEventListener }
+    } = require_event_target();
+    var { format, parse: parse3 } = require_extension();
+    var { toBuffer } = require_buffer_util();
+    var kAborted = /* @__PURE__ */ Symbol("kAborted");
+    var protocolVersions = [8, 13];
+    var readyStates = ["CONNECTING", "OPEN", "CLOSING", "CLOSED"];
+    var subprotocolRegex = /^[!#$%&'*+\-.0-9A-Z^_`|a-z~]+$/;
+    var WebSocket2 = class _WebSocket extends EventEmitter {
+      /**
+       * Create a new `WebSocket`.
+       *
+       * @param {(String|URL)} address The URL to which to connect
+       * @param {(String|String[])} [protocols] The subprotocols
+       * @param {Object} [options] Connection options
+       */
+      constructor(address, protocols, options) {
+        super();
+        this._binaryType = BINARY_TYPES[0];
+        this._closeCode = 1006;
+        this._closeFrameReceived = false;
+        this._closeFrameSent = false;
+        this._closeMessage = EMPTY_BUFFER;
+        this._closeTimer = null;
+        this._errorEmitted = false;
+        this._extensions = {};
+        this._paused = false;
+        this._protocol = "";
+        this._readyState = _WebSocket.CONNECTING;
+        this._receiver = null;
+        this._sender = null;
+        this._socket = null;
+        if (address !== null) {
+          this._bufferedAmount = 0;
+          this._isServer = false;
+          this._redirects = 0;
+          if (protocols === void 0) {
+            if (!options || options.protocols === void 0) {
+              protocols = [];
+            } else if (Array.isArray(options.protocols)) {
+              protocols = options.protocols;
+            } else {
+              protocols = [options.protocols];
+            }
+          } else if (!Array.isArray(protocols)) {
+            if (typeof protocols === "object" && protocols !== null) {
+              options = protocols;
+              if (options.protocols === void 0) {
+                protocols = [];
+              } else if (Array.isArray(options.protocols)) {
+                protocols = options.protocols;
+              } else {
+                protocols = [options.protocols];
+              }
+            } else {
+              protocols = [protocols];
+            }
+          }
+          options = initAsClient(this, address, protocols, options);
+        } else {
+          this._isServer = true;
+        }
+        if (options.autoPong) {
+          this._autoPong = true;
+          this._autoPongComplete = () => autoPongComplete(this);
+          this._pendingAutoPongs = 0;
+          this._maxPendingAutoPongs = options.maxPendingAutoPongs | 0;
+        }
+        this._closeTimeout = options.closeTimeout;
+      }
+      /**
+       * For historical reasons, the custom "nodebuffer" type is used by the default
+       * instead of "blob".
+       *
+       * @type {String}
+       */
+      get binaryType() {
+        return this._binaryType;
+      }
+      set binaryType(type) {
+        if (!BINARY_TYPES.includes(type)) return;
+        this._binaryType = type;
+        if (this._receiver) this._receiver._binaryType = type;
+      }
+      /**
+       * @type {Number}
+       */
+      get bufferedAmount() {
+        if (!this._socket) return this._bufferedAmount;
+        return this._socket._writableState.length + this._sender._bufferedBytes;
+      }
+      /**
+       * @type {String}
+       */
+      get extensions() {
+        return Object.keys(this._extensions).join();
+      }
+      /**
+       * @type {Boolean}
+       */
+      get isPaused() {
+        return this._paused;
+      }
+      /**
+       * @type {Function}
+       */
+      /* istanbul ignore next */
+      get onclose() {
+        return null;
+      }
+      /**
+       * @type {Function}
+       */
+      /* istanbul ignore next */
+      get onerror() {
+        return null;
+      }
+      /**
+       * @type {Function}
+       */
+      /* istanbul ignore next */
+      get onopen() {
+        return null;
+      }
+      /**
+       * @type {Function}
+       */
+      /* istanbul ignore next */
+      get onmessage() {
+        return null;
+      }
+      /**
+       * @type {String}
+       */
+      get protocol() {
+        return this._protocol;
+      }
+      /**
+       * @type {Number}
+       */
+      get readyState() {
+        return this._readyState;
+      }
+      /**
+       * @type {String}
+       */
+      get url() {
+        return this._url;
+      }
+      /**
+       * Set up the socket and the internal resources.
+       *
+       * @param {Duplex} socket The network socket between the server and client
+       * @param {Buffer} head The first packet of the upgraded stream
+       * @param {Object} options Options object
+       * @param {Boolean} [options.allowSynchronousEvents=false] Specifies whether
+       *     any of the `'message'`, `'ping'`, and `'pong'` events can be emitted
+       *     multiple times in the same tick
+       * @param {Function} [options.generateMask] The function used to generate the
+       *     masking key
+       * @param {Number} [options.maxBufferedChunks=0] The maximum number of
+       *     buffered data chunks
+       * @param {Number} [options.maxFragments=0] The maximum number of message
+       *     fragments
+       * @param {Number} [options.maxPayload=0] The maximum allowed message size
+       * @param {Boolean} [options.skipUTF8Validation=false] Specifies whether or
+       *     not to skip UTF-8 validation for text and close messages
+       * @private
+       */
+      setSocket(socket, head, options) {
+        const receiver = new Receiver2({
+          allowSynchronousEvents: options.allowSynchronousEvents,
+          binaryType: this.binaryType,
+          extensions: this._extensions,
+          isServer: this._isServer,
+          maxBufferedChunks: options.maxBufferedChunks,
+          maxFragments: options.maxFragments,
+          maxPayload: options.maxPayload,
+          skipUTF8Validation: options.skipUTF8Validation
+        });
+        const sender = new Sender2(socket, this._extensions, options.generateMask);
+        this._receiver = receiver;
+        this._sender = sender;
+        this._socket = socket;
+        receiver[kWebSocket] = this;
+        sender[kWebSocket] = this;
+        socket[kWebSocket] = this;
+        receiver.on("conclude", receiverOnConclude);
+        receiver.on("drain", receiverOnDrain);
+        receiver.on("error", receiverOnError);
+        receiver.on("message", receiverOnMessage);
+        receiver.on("ping", receiverOnPing);
+        receiver.on("pong", receiverOnPong);
+        sender.onerror = senderOnError;
+        if (socket.setTimeout) socket.setTimeout(0);
+        if (socket.setNoDelay) socket.setNoDelay();
+        if (head.length > 0) socket.unshift(head);
+        socket.on("close", socketOnClose);
+        socket.on("data", socketOnData);
+        socket.on("end", socketOnEnd);
+        socket.on("error", socketOnError);
+        this._readyState = _WebSocket.OPEN;
+        this.emit("open");
+      }
+      /**
+       * Emit the `'close'` event.
+       *
+       * @private
+       */
+      emitClose() {
+        if (!this._socket) {
+          this._readyState = _WebSocket.CLOSED;
+          this.emit("close", this._closeCode, this._closeMessage);
+          return;
+        }
+        if (this._extensions[PerMessageDeflate2.extensionName]) {
+          this._extensions[PerMessageDeflate2.extensionName].cleanup();
+        }
+        this._receiver.removeAllListeners();
+        this._readyState = _WebSocket.CLOSED;
+        this.emit("close", this._closeCode, this._closeMessage);
+      }
+      /**
+       * Start a closing handshake.
+       *
+       *          +----------+   +-----------+   +----------+
+       *     - - -|ws.close()|-->|close frame|-->|ws.close()|- - -
+       *    |     +----------+   +-----------+   +----------+     |
+       *          +----------+   +-----------+         |
+       * CLOSING  |ws.close()|<--|close frame|<--+-----+       CLOSING
+       *          +----------+   +-----------+   |
+       *    |           |                        |   +---+        |
+       *                +------------------------+-->|fin| - - - -
+       *    |         +---+                      |   +---+
+       *     - - - - -|fin|<---------------------+
+       *              +---+
+       *
+       * @param {Number} [code] Status code explaining why the connection is closing
+       * @param {(String|Buffer)} [data] The reason why the connection is
+       *     closing
+       * @public
+       */
+      close(code, data) {
+        if (this.readyState === _WebSocket.CLOSED) return;
+        if (this.readyState === _WebSocket.CONNECTING) {
+          const msg = "WebSocket was closed before the connection was established";
+          abortHandshake(this, this._req, msg);
+          return;
+        }
+        if (this.readyState === _WebSocket.CLOSING) {
+          if (this._closeFrameSent && (this._closeFrameReceived || this._receiver._writableState.errorEmitted)) {
+            this._socket.end();
+          }
+          return;
+        }
+        this._sender.close(code, data, !this._isServer, (err) => {
+          if (err) return;
+          this._closeFrameSent = true;
+          if (this._closeFrameReceived || this._receiver._writableState.errorEmitted) {
+            this._socket.end();
+          }
+        });
+        this._readyState = _WebSocket.CLOSING;
+        setCloseTimer(this);
+      }
+      /**
+       * Pause the socket.
+       *
+       * @public
+       */
+      pause() {
+        if (this.readyState === _WebSocket.CONNECTING || this.readyState === _WebSocket.CLOSED) {
+          return;
+        }
+        this._paused = true;
+        this._socket.pause();
+      }
+      /**
+       * Send a ping.
+       *
+       * @param {*} [data] The data to send
+       * @param {Boolean} [mask] Indicates whether or not to mask `data`
+       * @param {Function} [cb] Callback which is executed when the ping is sent
+       * @public
+       */
+      ping(data, mask, cb) {
+        if (this.readyState === _WebSocket.CONNECTING) {
+          throw new Error("WebSocket is not open: readyState 0 (CONNECTING)");
+        }
+        if (typeof data === "function") {
+          cb = data;
+          data = mask = void 0;
+        } else if (typeof mask === "function") {
+          cb = mask;
+          mask = void 0;
+        }
+        if (typeof data === "number") data = data.toString();
+        if (this.readyState !== _WebSocket.OPEN) {
+          sendAfterClose(this, data, cb);
+          return;
+        }
+        if (mask === void 0) mask = !this._isServer;
+        this._sender.ping(data || EMPTY_BUFFER, mask, cb);
+      }
+      /**
+       * Send a pong.
+       *
+       * @param {*} [data] The data to send
+       * @param {Boolean} [mask] Indicates whether or not to mask `data`
+       * @param {Function} [cb] Callback which is executed when the pong is sent
+       * @public
+       */
+      pong(data, mask, cb) {
+        if (this.readyState === _WebSocket.CONNECTING) {
+          throw new Error("WebSocket is not open: readyState 0 (CONNECTING)");
+        }
+        if (typeof data === "function") {
+          cb = data;
+          data = mask = void 0;
+        } else if (typeof mask === "function") {
+          cb = mask;
+          mask = void 0;
+        }
+        if (typeof data === "number") data = data.toString();
+        if (this.readyState !== _WebSocket.OPEN) {
+          sendAfterClose(this, data, cb);
+          return;
+        }
+        if (mask === void 0) mask = !this._isServer;
+        this._sender.pong(data || EMPTY_BUFFER, mask, cb);
+      }
+      /**
+       * Resume the socket.
+       *
+       * @public
+       */
+      resume() {
+        if (this.readyState === _WebSocket.CONNECTING || this.readyState === _WebSocket.CLOSED) {
+          return;
+        }
+        this._paused = false;
+        if (!this._receiver._writableState.needDrain) this._socket.resume();
+      }
+      /**
+       * Send a data message.
+       *
+       * @param {*} data The message to send
+       * @param {Object} [options] Options object
+       * @param {Boolean} [options.binary] Specifies whether `data` is binary or
+       *     text
+       * @param {Boolean} [options.compress] Specifies whether or not to compress
+       *     `data`
+       * @param {Boolean} [options.fin=true] Specifies whether the fragment is the
+       *     last one
+       * @param {Boolean} [options.mask] Specifies whether or not to mask `data`
+       * @param {Function} [cb] Callback which is executed when data is written out
+       * @public
+       */
+      send(data, options, cb) {
+        if (this.readyState === _WebSocket.CONNECTING) {
+          throw new Error("WebSocket is not open: readyState 0 (CONNECTING)");
+        }
+        if (typeof options === "function") {
+          cb = options;
+          options = {};
+        }
+        if (typeof data === "number") data = data.toString();
+        if (this.readyState !== _WebSocket.OPEN) {
+          sendAfterClose(this, data, cb);
+          return;
+        }
+        const opts = {
+          binary: typeof data !== "string",
+          mask: !this._isServer,
+          compress: true,
+          fin: true,
+          ...options
+        };
+        if (!this._extensions[PerMessageDeflate2.extensionName]) {
+          opts.compress = false;
+        }
+        this._sender.send(data || EMPTY_BUFFER, opts, cb);
+      }
+      /**
+       * Forcibly close the connection.
+       *
+       * @public
+       */
+      terminate() {
+        if (this.readyState === _WebSocket.CLOSED) return;
+        if (this.readyState === _WebSocket.CONNECTING) {
+          const msg = "WebSocket was closed before the connection was established";
+          abortHandshake(this, this._req, msg);
+          return;
+        }
+        if (this._socket) {
+          this._readyState = _WebSocket.CLOSING;
+          this._socket.destroy();
+        }
+      }
+    };
+    Object.defineProperty(WebSocket2, "CONNECTING", {
+      enumerable: true,
+      value: readyStates.indexOf("CONNECTING")
+    });
+    Object.defineProperty(WebSocket2.prototype, "CONNECTING", {
+      enumerable: true,
+      value: readyStates.indexOf("CONNECTING")
+    });
+    Object.defineProperty(WebSocket2, "OPEN", {
+      enumerable: true,
+      value: readyStates.indexOf("OPEN")
+    });
+    Object.defineProperty(WebSocket2.prototype, "OPEN", {
+      enumerable: true,
+      value: readyStates.indexOf("OPEN")
+    });
+    Object.defineProperty(WebSocket2, "CLOSING", {
+      enumerable: true,
+      value: readyStates.indexOf("CLOSING")
+    });
+    Object.defineProperty(WebSocket2.prototype, "CLOSING", {
+      enumerable: true,
+      value: readyStates.indexOf("CLOSING")
+    });
+    Object.defineProperty(WebSocket2, "CLOSED", {
+      enumerable: true,
+      value: readyStates.indexOf("CLOSED")
+    });
+    Object.defineProperty(WebSocket2.prototype, "CLOSED", {
+      enumerable: true,
+      value: readyStates.indexOf("CLOSED")
+    });
+    [
+      "binaryType",
+      "bufferedAmount",
+      "extensions",
+      "isPaused",
+      "protocol",
+      "readyState",
+      "url"
+    ].forEach((property) => {
+      Object.defineProperty(WebSocket2.prototype, property, { enumerable: true });
+    });
+    ["open", "error", "close", "message"].forEach((method) => {
+      Object.defineProperty(WebSocket2.prototype, `on${method}`, {
+        enumerable: true,
+        get() {
+          for (const listener of this.listeners(method)) {
+            if (listener[kForOnEventAttribute]) return listener[kListener];
+          }
+          return null;
+        },
+        set(handler) {
+          for (const listener of this.listeners(method)) {
+            if (listener[kForOnEventAttribute]) {
+              this.removeListener(method, listener);
+              break;
+            }
+          }
+          if (typeof handler !== "function") return;
+          this.addEventListener(method, handler, {
+            [kForOnEventAttribute]: true
+          });
+        }
+      });
+    });
+    WebSocket2.prototype.addEventListener = addEventListener;
+    WebSocket2.prototype.removeEventListener = removeEventListener;
+    module2.exports = WebSocket2;
+    function initAsClient(websocket, address, protocols, options) {
+      const opts = {
+        allowSynchronousEvents: true,
+        autoPong: true,
+        closeTimeout: CLOSE_TIMEOUT,
+        protocolVersion: protocolVersions[1],
+        maxBufferedChunks: 256 * 1024,
+        maxFragments: 16 * 1024,
+        maxPayload: 100 * 1024 * 1024,
+        maxPendingAutoPongs: 60,
+        skipUTF8Validation: false,
+        perMessageDeflate: true,
+        followRedirects: false,
+        maxRedirects: 10,
+        ...options,
+        socketPath: void 0,
+        hostname: void 0,
+        protocol: void 0,
+        protocols: void 0,
+        timeout: void 0,
+        method: "GET",
+        host: void 0,
+        path: void 0,
+        port: void 0
+      };
+      if (!protocolVersions.includes(opts.protocolVersion)) {
+        throw new RangeError(
+          `Unsupported protocol version: ${opts.protocolVersion} (supported versions: ${protocolVersions.join(", ")})`
+        );
+      }
+      let parsedUrl;
+      if (address instanceof URL2) {
+        parsedUrl = address;
+      } else {
+        try {
+          parsedUrl = new URL2(address);
+        } catch {
+          throw new SyntaxError(`Invalid URL: ${address}`);
+        }
+      }
+      if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
+        parsedUrl = new URL2(parsedUrl);
+        parsedUrl.protocol = parsedUrl.protocol === "http:" ? "ws:" : "wss:";
+      }
+      websocket._url = parsedUrl.href;
+      const isSecure = parsedUrl.protocol === "wss:";
+      const isIpcUrl = parsedUrl.protocol === "ws+unix:";
+      let invalidUrlMessage;
+      if (parsedUrl.protocol !== "ws:" && !isSecure && !isIpcUrl) {
+        invalidUrlMessage = `The URL's protocol must be one of "ws:", "wss:", "http:", "https:", or "ws+unix:"`;
+      } else if (isIpcUrl && !parsedUrl.pathname) {
+        invalidUrlMessage = "The URL's pathname is empty";
+      } else if (parsedUrl.hash) {
+        invalidUrlMessage = "The URL contains a fragment identifier";
+      }
+      if (invalidUrlMessage) {
+        const err = new SyntaxError(invalidUrlMessage);
+        if (websocket._redirects === 0) {
+          throw err;
+        } else {
+          emitErrorAndClose(websocket, err);
+          return;
+        }
+      }
+      const defaultPort = isSecure ? 443 : 80;
+      const key = randomBytes2(16).toString("base64");
+      const request = isSecure ? https.request : http.request;
+      const protocolSet = /* @__PURE__ */ new Set();
+      let perMessageDeflate;
+      opts.createConnection = opts.createConnection || (isSecure ? tlsConnect : netConnect);
+      opts.defaultPort = opts.defaultPort || defaultPort;
+      opts.port = parsedUrl.port || defaultPort;
+      opts.host = parsedUrl.hostname.startsWith("[") ? parsedUrl.hostname.slice(1, -1) : parsedUrl.hostname;
+      opts.headers = {
+        ...opts.headers,
+        "Sec-WebSocket-Version": opts.protocolVersion,
+        "Sec-WebSocket-Key": key,
+        Connection: "Upgrade",
+        Upgrade: "websocket"
+      };
+      opts.path = parsedUrl.pathname + parsedUrl.search;
+      opts.timeout = opts.handshakeTimeout;
+      if (opts.perMessageDeflate) {
+        perMessageDeflate = new PerMessageDeflate2({
+          ...opts.perMessageDeflate,
+          isServer: false,
+          maxPayload: opts.maxPayload
+        });
+        opts.headers["Sec-WebSocket-Extensions"] = format({
+          [PerMessageDeflate2.extensionName]: perMessageDeflate.offer()
+        });
+      }
+      if (protocols.length) {
+        for (const protocol of protocols) {
+          if (typeof protocol !== "string" || !subprotocolRegex.test(protocol) || protocolSet.has(protocol)) {
+            throw new SyntaxError(
+              "An invalid or duplicated subprotocol was specified"
+            );
+          }
+          protocolSet.add(protocol);
+        }
+        opts.headers["Sec-WebSocket-Protocol"] = protocols.join(",");
+      }
+      if (opts.origin) {
+        if (opts.protocolVersion < 13) {
+          opts.headers["Sec-WebSocket-Origin"] = opts.origin;
+        } else {
+          opts.headers.Origin = opts.origin;
+        }
+      }
+      if (parsedUrl.username || parsedUrl.password) {
+        const username = querystring.unescape(parsedUrl.username);
+        const password = querystring.unescape(parsedUrl.password);
+        opts.auth = `${username}:${password}`;
+      }
+      if (isIpcUrl) {
+        const i = opts.path.indexOf(":");
+        if (i === -1) {
+          opts.socketPath = opts.path;
+          opts.path = "";
+        } else {
+          opts.socketPath = opts.path.slice(0, i);
+          opts.path = opts.path.slice(i + 1);
+        }
+      }
+      let req;
+      if (opts.followRedirects) {
+        if (websocket._redirects === 0) {
+          websocket._originalIpc = isIpcUrl;
+          websocket._originalSecure = isSecure;
+          websocket._originalHostOrSocketPath = isIpcUrl ? opts.socketPath : parsedUrl.host;
+          const headers = options && options.headers;
+          options = { ...options, headers: {} };
+          if (headers) {
+            for (const [key2, value] of Object.entries(headers)) {
+              options.headers[key2.toLowerCase()] = value;
+            }
+          }
+        } else if (websocket.listenerCount("redirect") === 0) {
+          const isSameHost = isIpcUrl ? websocket._originalIpc ? opts.socketPath === websocket._originalHostOrSocketPath : false : websocket._originalIpc ? false : parsedUrl.host === websocket._originalHostOrSocketPath;
+          if (!isSameHost || websocket._originalSecure && !isSecure) {
+            delete opts.headers.authorization;
+            delete opts.headers.cookie;
+            if (!isSameHost) delete opts.headers.host;
+            opts.auth = void 0;
+          }
+        }
+        if (opts.auth && !options.headers.authorization) {
+          options.headers.authorization = "Basic " + Buffer.from(opts.auth).toString("base64");
+        }
+        try {
+          req = websocket._req = request(opts);
+        } catch (err) {
+          if (websocket._redirects === 0) throw err;
+          emitErrorAndClose(websocket, err);
+          return;
+        }
+        if (websocket._redirects) {
+          websocket.emit("redirect", websocket.url, req);
+        }
+      } else {
+        req = websocket._req = request(opts);
+      }
+      if (opts.timeout) {
+        req.on("timeout", () => {
+          abortHandshake(websocket, req, "Opening handshake has timed out");
+        });
+      }
+      req.on("error", (err) => {
+        if (req === null || req[kAborted]) return;
+        req = websocket._req = null;
+        emitErrorAndClose(websocket, err);
+      });
+      req.on("information", (info) => {
+        if (req[kAborted]) return;
+        abortHandshake(
+          websocket,
+          req,
+          `Unexpected server response: ${info.statusCode}`
+        );
+      });
+      req.on("response", (res) => {
+        if (req[kAborted]) return;
+        const location = res.headers.location;
+        const statusCode = res.statusCode;
+        if (location && opts.followRedirects && statusCode >= 300 && statusCode < 400) {
+          if (++websocket._redirects > opts.maxRedirects) {
+            abortHandshake(websocket, req, "Maximum redirects exceeded");
+            return;
+          }
+          req.abort();
+          let addr;
+          try {
+            addr = new URL2(location, address);
+          } catch (e) {
+            const err = new SyntaxError(`Invalid URL: ${location}`);
+            emitErrorAndClose(websocket, err);
+            return;
+          }
+          initAsClient(websocket, addr, protocols, options);
+        } else if (!websocket.emit("unexpected-response", req, res)) {
+          abortHandshake(
+            websocket,
+            req,
+            `Unexpected server response: ${res.statusCode}`
+          );
+        }
+      });
+      req.on("upgrade", (res, socket, head) => {
+        if (req[kAborted]) return;
+        websocket.emit("upgrade", res);
+        if (websocket.readyState !== WebSocket2.CONNECTING) return;
+        req = websocket._req = null;
+        const upgrade = res.headers.upgrade;
+        if (upgrade === void 0 || upgrade.toLowerCase() !== "websocket") {
+          abortHandshake(websocket, socket, "Invalid Upgrade header");
+          return;
+        }
+        const digest = createHash("sha1").update(key + GUID).digest("base64");
+        if (res.headers["sec-websocket-accept"] !== digest) {
+          abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
+          return;
+        }
+        const serverProt = res.headers["sec-websocket-protocol"];
+        let protError;
+        if (serverProt !== void 0) {
+          if (!protocolSet.size) {
+            protError = "Server sent a subprotocol but none was requested";
+          } else if (!protocolSet.has(serverProt)) {
+            protError = "Server sent an invalid subprotocol";
+          }
+        } else if (protocolSet.size) {
+          protError = "Server sent no subprotocol";
+        }
+        if (protError) {
+          abortHandshake(websocket, socket, protError);
+          return;
+        }
+        if (serverProt) websocket._protocol = serverProt;
+        const secWebSocketExtensions = res.headers["sec-websocket-extensions"];
+        if (secWebSocketExtensions !== void 0) {
+          if (!perMessageDeflate) {
+            const message = "Server sent a Sec-WebSocket-Extensions header but no extension was requested";
+            abortHandshake(websocket, socket, message);
+            return;
+          }
+          let extensions;
+          try {
+            extensions = parse3(secWebSocketExtensions);
+          } catch (err) {
+            const message = "Invalid Sec-WebSocket-Extensions header";
+            abortHandshake(websocket, socket, message);
+            return;
+          }
+          const extensionNames = Object.keys(extensions);
+          if (extensionNames.length !== 1 || extensionNames[0] !== PerMessageDeflate2.extensionName) {
+            const message = "Server indicated an extension that was not requested";
+            abortHandshake(websocket, socket, message);
+            return;
+          }
+          try {
+            perMessageDeflate.accept(extensions[PerMessageDeflate2.extensionName]);
+          } catch (err) {
+            const message = "Invalid Sec-WebSocket-Extensions header";
+            abortHandshake(websocket, socket, message);
+            return;
+          }
+          websocket._extensions[PerMessageDeflate2.extensionName] = perMessageDeflate;
+        }
+        websocket.setSocket(socket, head, {
+          allowSynchronousEvents: opts.allowSynchronousEvents,
+          generateMask: opts.generateMask,
+          maxBufferedChunks: opts.maxBufferedChunks,
+          maxFragments: opts.maxFragments,
+          maxPayload: opts.maxPayload,
+          skipUTF8Validation: opts.skipUTF8Validation
+        });
+      });
+      if (opts.finishRequest) {
+        opts.finishRequest(req, websocket);
+      } else {
+        req.end();
+      }
+      return opts;
+    }
+    function emitErrorAndClose(websocket, err) {
+      websocket._readyState = WebSocket2.CLOSING;
+      websocket._errorEmitted = true;
+      websocket.emit("error", err);
+      websocket.emitClose();
+    }
+    function netConnect(options) {
+      options.path = options.socketPath;
+      return net.connect(options);
+    }
+    function tlsConnect(options) {
+      options.path = void 0;
+      if (!options.servername && options.servername !== "") {
+        options.servername = net.isIP(options.host) ? "" : options.host;
+      }
+      return tls.connect(options);
+    }
+    function abortHandshake(websocket, stream, message) {
+      websocket._readyState = WebSocket2.CLOSING;
+      const err = new Error(message);
+      Error.captureStackTrace(err, abortHandshake);
+      if (stream.setHeader) {
+        stream[kAborted] = true;
+        stream.abort();
+        if (stream.socket && !stream.socket.destroyed) {
+          stream.socket.destroy();
+        }
+        process.nextTick(emitErrorAndClose, websocket, err);
+      } else {
+        stream.destroy(err);
+        stream.once("error", websocket.emit.bind(websocket, "error"));
+        stream.once("close", websocket.emitClose.bind(websocket));
+      }
+    }
+    function sendAfterClose(websocket, data, cb) {
+      if (data) {
+        const length = isBlob(data) ? data.size : toBuffer(data).length;
+        if (websocket._socket) websocket._sender._bufferedBytes += length;
+        else websocket._bufferedAmount += length;
+      }
+      if (cb) {
+        const err = new Error(
+          `WebSocket is not open: readyState ${websocket.readyState} (${readyStates[websocket.readyState]})`
+        );
+        process.nextTick(cb, err);
+      }
+    }
+    function receiverOnConclude(code, reason) {
+      const websocket = this[kWebSocket];
+      websocket._closeFrameReceived = true;
+      websocket._closeCode = code;
+      if (reason.length === 0) {
+        websocket._closeMessage = EMPTY_BUFFER;
+      } else {
+        websocket._closeMessage = Buffer.allocUnsafeSlow(reason.length);
+        websocket._closeMessage.set(reason);
+      }
+      if (websocket._socket[kWebSocket] === void 0) return;
+      websocket._socket.removeListener("data", socketOnData);
+      process.nextTick(resume, websocket._socket);
+      if (code === 1005) websocket.close();
+      else websocket.close(code, reason);
+    }
+    function receiverOnDrain() {
+      const websocket = this[kWebSocket];
+      if (!websocket.isPaused) websocket._socket.resume();
+    }
+    function receiverOnError(err) {
+      const websocket = this[kWebSocket];
+      if (websocket._socket[kWebSocket] !== void 0) {
+        websocket._socket.removeListener("data", socketOnData);
+        process.nextTick(resume, websocket._socket);
+        websocket.close(err[kStatusCode]);
+      }
+      if (!websocket._errorEmitted) {
+        websocket._errorEmitted = true;
+        websocket.emit("error", err);
+      }
+    }
+    function receiverOnFinish() {
+      this[kWebSocket].emitClose();
+    }
+    function receiverOnMessage(data, isBinary) {
+      this[kWebSocket].emit("message", data, isBinary);
+    }
+    function receiverOnPing(data) {
+      const websocket = this[kWebSocket];
+      if (websocket._autoPong && websocket.readyState === WebSocket2.OPEN) {
+        if (websocket._maxPendingAutoPongs > 0 && websocket._pendingAutoPongs >= websocket._maxPendingAutoPongs) {
+          websocket.terminate();
+        } else {
+          websocket._pendingAutoPongs++;
+          websocket.pong(data, !this._isServer, websocket._autoPongComplete);
+        }
+      }
+      websocket.emit("ping", data);
+    }
+    function autoPongComplete(websocket) {
+      websocket._pendingAutoPongs--;
+    }
+    function receiverOnPong(data) {
+      this[kWebSocket].emit("pong", data);
+    }
+    function resume(stream) {
+      stream.resume();
+    }
+    function senderOnError(err) {
+      const websocket = this[kWebSocket];
+      if (websocket.readyState === WebSocket2.CLOSED) return;
+      if (websocket.readyState === WebSocket2.OPEN) {
+        websocket._readyState = WebSocket2.CLOSING;
+        setCloseTimer(websocket);
+      }
+      this._socket.end();
+      if (!websocket._errorEmitted) {
+        websocket._errorEmitted = true;
+        websocket.emit("error", err);
+      }
+    }
+    function setCloseTimer(websocket) {
+      websocket._closeTimer = setTimeout(
+        websocket._socket.destroy.bind(websocket._socket),
+        websocket._closeTimeout
+      );
+    }
+    function socketOnClose() {
+      const websocket = this[kWebSocket];
+      this.removeListener("close", socketOnClose);
+      this.removeListener("data", socketOnData);
+      this.removeListener("end", socketOnEnd);
+      websocket._readyState = WebSocket2.CLOSING;
+      if (!this._readableState.endEmitted && !websocket._closeFrameReceived && !websocket._receiver._writableState.errorEmitted && this._readableState.length !== 0) {
+        const chunk = this.read(this._readableState.length);
+        websocket._receiver.write(chunk);
+      }
+      websocket._receiver.end();
+      this[kWebSocket] = void 0;
+      clearTimeout(websocket._closeTimer);
+      if (websocket._receiver._writableState.finished || websocket._receiver._writableState.errorEmitted) {
+        websocket.emitClose();
+      } else {
+        websocket._receiver.on("error", receiverOnFinish);
+        websocket._receiver.on("finish", receiverOnFinish);
+      }
+    }
+    function socketOnData(chunk) {
+      if (!this[kWebSocket]._receiver.write(chunk)) {
+        this.pause();
+      }
+    }
+    function socketOnEnd() {
+      const websocket = this[kWebSocket];
+      websocket._readyState = WebSocket2.CLOSING;
+      websocket._receiver.end();
+      this.end();
+    }
+    function socketOnError() {
+      const websocket = this[kWebSocket];
+      this.removeListener("error", socketOnError);
+      this.on("error", NOOP);
+      if (websocket) {
+        websocket._readyState = WebSocket2.CLOSING;
+        this.destroy();
+      }
+    }
+  }
+});
+
+// node_modules/ws/lib/stream.js
+var require_stream = __commonJS({
+  "node_modules/ws/lib/stream.js"(exports2, module2) {
+    "use strict";
+    var WebSocket2 = require_websocket();
+    var { Duplex } = require("stream");
+    function emitClose(stream) {
+      stream.emit("close");
+    }
+    function duplexOnEnd() {
+      if (!this.destroyed && this._writableState.finished) {
+        this.destroy();
+      }
+    }
+    function duplexOnError(err) {
+      this.removeListener("error", duplexOnError);
+      this.destroy();
+      if (this.listenerCount("error") === 0) {
+        this.emit("error", err);
+      }
+    }
+    function createWebSocketStream2(ws, options) {
+      let terminateOnDestroy = true;
+      const duplex = new Duplex({
+        ...options,
+        autoDestroy: false,
+        emitClose: false,
+        objectMode: false,
+        writableObjectMode: false
+      });
+      ws.on("message", function message(msg, isBinary) {
+        const data = !isBinary && duplex._readableState.objectMode ? msg.toString() : msg;
+        if (!duplex.push(data)) ws.pause();
+      });
+      ws.once("error", function error62(err) {
+        if (duplex.destroyed) return;
+        terminateOnDestroy = false;
+        duplex.destroy(err);
+      });
+      ws.once("close", function close() {
+        if (duplex.destroyed) return;
+        duplex.push(null);
+      });
+      duplex._destroy = function(err, callback) {
+        if (ws.readyState === ws.CLOSED) {
+          callback(err);
+          process.nextTick(emitClose, duplex);
+          return;
+        }
+        let called = false;
+        ws.once("error", function error62(err2) {
+          called = true;
+          callback(err2);
+        });
+        ws.once("close", function close() {
+          if (!called) callback(err);
+          process.nextTick(emitClose, duplex);
+        });
+        if (terminateOnDestroy) ws.terminate();
+      };
+      duplex._final = function(callback) {
+        if (ws.readyState === ws.CONNECTING) {
+          ws.once("open", function open2() {
+            duplex._final(callback);
+          });
+          return;
+        }
+        if (ws._socket === null) return;
+        if (ws._socket._writableState.finished) {
+          callback();
+          if (duplex._readableState.endEmitted) duplex.destroy();
+        } else {
+          ws._socket.once("finish", function finish() {
+            callback();
+          });
+          ws.close();
+        }
+      };
+      duplex._read = function() {
+        if (ws.isPaused) ws.resume();
+      };
+      duplex._write = function(chunk, encoding, callback) {
+        if (ws.readyState === ws.CONNECTING) {
+          ws.once("open", function open2() {
+            duplex._write(chunk, encoding, callback);
+          });
+          return;
+        }
+        ws.send(chunk, callback);
+      };
+      duplex.on("end", duplexOnEnd);
+      duplex.on("error", duplexOnError);
+      return duplex;
+    }
+    module2.exports = createWebSocketStream2;
+  }
+});
+
+// node_modules/ws/lib/subprotocol.js
+var require_subprotocol = __commonJS({
+  "node_modules/ws/lib/subprotocol.js"(exports2, module2) {
+    "use strict";
+    var { tokenChars } = require_validation2();
+    function parse3(header) {
+      const protocols = /* @__PURE__ */ new Set();
+      let start = -1;
+      let end = -1;
+      let i = 0;
+      for (i; i < header.length; i++) {
+        const code = header.charCodeAt(i);
+        if (end === -1 && tokenChars[code] === 1) {
+          if (start === -1) start = i;
+        } else if (i !== 0 && (code === 32 || code === 9)) {
+          if (end === -1 && start !== -1) end = i;
+        } else if (code === 44) {
+          if (start === -1) {
+            throw new SyntaxError(`Unexpected character at index ${i}`);
+          }
+          if (end === -1) end = i;
+          const protocol2 = header.slice(start, end);
+          if (protocols.has(protocol2)) {
+            throw new SyntaxError(`The "${protocol2}" subprotocol is duplicated`);
+          }
+          protocols.add(protocol2);
+          start = end = -1;
+        } else {
+          throw new SyntaxError(`Unexpected character at index ${i}`);
+        }
+      }
+      if (start === -1 || end !== -1) {
+        throw new SyntaxError("Unexpected end of input");
+      }
+      const protocol = header.slice(start, i);
+      if (protocols.has(protocol)) {
+        throw new SyntaxError(`The "${protocol}" subprotocol is duplicated`);
+      }
+      protocols.add(protocol);
+      return protocols;
+    }
+    module2.exports = { parse: parse3 };
+  }
+});
+
+// node_modules/ws/lib/websocket-server.js
+var require_websocket_server = __commonJS({
+  "node_modules/ws/lib/websocket-server.js"(exports2, module2) {
+    "use strict";
+    var EventEmitter = require("events");
+    var http = require("http");
+    var { Duplex } = require("stream");
+    var { createHash } = require("crypto");
+    var extension2 = require_extension();
+    var PerMessageDeflate2 = require_permessage_deflate();
+    var subprotocol2 = require_subprotocol();
+    var WebSocket2 = require_websocket();
+    var { CLOSE_TIMEOUT, GUID, kWebSocket } = require_constants();
+    var keyRegex = /^[+/0-9A-Za-z]{22}==$/;
+    var RUNNING = 0;
+    var CLOSING = 1;
+    var CLOSED = 2;
+    var WebSocketServer2 = class extends EventEmitter {
+      /**
+       * Create a `WebSocketServer` instance.
+       *
+       * @param {Object} options Configuration options
+       * @param {Boolean} [options.allowSynchronousEvents=true] Specifies whether
+       *     any of the `'message'`, `'ping'`, and `'pong'` events can be emitted
+       *     multiple times in the same tick
+       * @param {Boolean} [options.autoPong=true] Specifies whether or not to
+       *     automatically send a pong in response to a ping
+       * @param {Number} [options.backlog=511] The maximum length of the queue of
+       *     pending connections
+       * @param {Boolean} [options.clientTracking=true] Specifies whether or not to
+       *     track clients
+       * @param {Number} [options.closeTimeout=30000] Duration in milliseconds to
+       *     wait for the closing handshake to finish after `websocket.close()` is
+       *     called
+       * @param {Function} [options.handleProtocols] A hook to handle protocols
+       * @param {String} [options.host] The hostname where to bind the server
+       * @param {Number} [options.maxBufferedChunks=262144] The maximum number of
+       *     buffered data chunks
+       * @param {Number} [options.maxFragments=16384] The maximum number of message
+       *     fragments
+       * @param {Number} [options.maxPayload=104857600] The maximum allowed message
+       *     size
+       * @param {Number} [options.maxPendingAutoPongs=60] The maximum number of
+       *     pending automatic pongs
+       * @param {Boolean} [options.noServer=false] Enable no server mode
+       * @param {String} [options.path] Accept only connections matching this path
+       * @param {(Boolean|Object)} [options.perMessageDeflate=false] Enable/disable
+       *     permessage-deflate
+       * @param {Number} [options.port] The port where to bind the server
+       * @param {(http.Server|https.Server)} [options.server] A pre-created HTTP/S
+       *     server to use
+       * @param {Boolean} [options.skipUTF8Validation=false] Specifies whether or
+       *     not to skip UTF-8 validation for text and close messages
+       * @param {Function} [options.verifyClient] A hook to reject connections
+       * @param {Function} [options.WebSocket=WebSocket] Specifies the `WebSocket`
+       *     class to use. It must be the `WebSocket` class or class that extends it
+       * @param {Function} [callback] A listener for the `listening` event
+       */
+      constructor(options, callback) {
+        super();
+        options = {
+          allowSynchronousEvents: true,
+          autoPong: true,
+          maxBufferedChunks: 256 * 1024,
+          maxFragments: 16 * 1024,
+          maxPayload: 100 * 1024 * 1024,
+          maxPendingAutoPongs: 60,
+          skipUTF8Validation: false,
+          perMessageDeflate: false,
+          handleProtocols: null,
+          clientTracking: true,
+          closeTimeout: CLOSE_TIMEOUT,
+          verifyClient: null,
+          noServer: false,
+          backlog: null,
+          // use default (511 as implemented in net.js)
+          server: null,
+          host: null,
+          path: null,
+          port: null,
+          WebSocket: WebSocket2,
+          ...options
+        };
+        if (options.port == null && !options.server && !options.noServer || options.port != null && (options.server || options.noServer) || options.server && options.noServer) {
+          throw new TypeError(
+            'One and only one of the "port", "server", or "noServer" options must be specified'
+          );
+        }
+        if (options.port != null) {
+          this._server = http.createServer((req, res) => {
+            const body = http.STATUS_CODES[426];
+            res.writeHead(426, {
+              Connection: "Upgrade",
+              "Content-Length": body.length,
+              "Content-Type": "text/plain",
+              Upgrade: "websocket"
+            });
+            res.end(body);
+          });
+          this._server.listen(
+            options.port,
+            options.host,
+            options.backlog,
+            callback
+          );
+        } else if (options.server) {
+          this._server = options.server;
+        }
+        if (this._server) {
+          const emitConnection = this.emit.bind(this, "connection");
+          this._removeListeners = addListeners(this._server, {
+            listening: this.emit.bind(this, "listening"),
+            error: this.emit.bind(this, "error"),
+            upgrade: (req, socket, head) => {
+              this.handleUpgrade(req, socket, head, emitConnection);
+            }
+          });
+        }
+        if (options.perMessageDeflate === true) options.perMessageDeflate = {};
+        if (options.clientTracking) {
+          this.clients = /* @__PURE__ */ new Set();
+          this._shouldEmitClose = false;
+        }
+        this.options = options;
+        this._state = RUNNING;
+      }
+      /**
+       * Returns the bound address, the address family name, and port of the server
+       * as reported by the operating system if listening on an IP socket.
+       * If the server is listening on a pipe or UNIX domain socket, the name is
+       * returned as a string.
+       *
+       * @return {(Object|String|null)} The address of the server
+       * @public
+       */
+      address() {
+        if (this.options.noServer) {
+          throw new Error('The server is operating in "noServer" mode');
+        }
+        if (!this._server) return null;
+        return this._server.address();
+      }
+      /**
+       * Stop the server from accepting new connections and emit the `'close'` event
+       * when all existing connections are closed.
+       *
+       * @param {Function} [cb] A one-time listener for the `'close'` event
+       * @public
+       */
+      close(cb) {
+        if (this._state === CLOSED) {
+          if (cb) {
+            this.once("close", () => {
+              cb(new Error("The server is not running"));
+            });
+          }
+          process.nextTick(emitClose, this);
+          return;
+        }
+        if (cb) this.once("close", cb);
+        if (this._state === CLOSING) return;
+        this._state = CLOSING;
+        if (this.options.noServer || this.options.server) {
+          if (this._server) {
+            this._removeListeners();
+            this._removeListeners = this._server = null;
+          }
+          if (this.clients) {
+            if (!this.clients.size) {
+              process.nextTick(emitClose, this);
+            } else {
+              this._shouldEmitClose = true;
+            }
+          } else {
+            process.nextTick(emitClose, this);
+          }
+        } else {
+          const server = this._server;
+          this._removeListeners();
+          this._removeListeners = this._server = null;
+          server.close(() => {
+            emitClose(this);
+          });
+        }
+      }
+      /**
+       * See if a given request should be handled by this server instance.
+       *
+       * @param {http.IncomingMessage} req Request object to inspect
+       * @return {Boolean} `true` if the request is valid, else `false`
+       * @public
+       */
+      shouldHandle(req) {
+        if (this.options.path) {
+          const index = req.url.indexOf("?");
+          const pathname = index !== -1 ? req.url.slice(0, index) : req.url;
+          if (pathname !== this.options.path) return false;
+        }
+        return true;
+      }
+      /**
+       * Handle a HTTP Upgrade request.
+       *
+       * @param {http.IncomingMessage} req The request object
+       * @param {Duplex} socket The network socket between the server and client
+       * @param {Buffer} head The first packet of the upgraded stream
+       * @param {Function} cb Callback
+       * @public
+       */
+      handleUpgrade(req, socket, head, cb) {
+        socket.on("error", socketOnError);
+        const key = req.headers["sec-websocket-key"];
+        const upgrade = req.headers.upgrade;
+        const version2 = req.headers["sec-websocket-version"];
+        if (req.method !== "GET") {
+          const message = "Invalid HTTP method";
+          abortHandshakeOrEmitwsClientError(this, req, socket, 405, message, {
+            Allow: "GET"
+          });
+          return;
+        }
+        if (upgrade === void 0 || upgrade.toLowerCase() !== "websocket") {
+          const message = "Invalid Upgrade header";
+          abortHandshakeOrEmitwsClientError(this, req, socket, 400, message);
+          return;
+        }
+        if (key === void 0 || !keyRegex.test(key)) {
+          const message = "Missing or invalid Sec-WebSocket-Key header";
+          abortHandshakeOrEmitwsClientError(this, req, socket, 400, message);
+          return;
+        }
+        if (version2 !== "13" && version2 !== "8") {
+          const message = "Missing or invalid Sec-WebSocket-Version header";
+          abortHandshakeOrEmitwsClientError(this, req, socket, 400, message, {
+            "Sec-WebSocket-Version": "13, 8"
+          });
+          return;
+        }
+        if (!this.shouldHandle(req)) {
+          abortHandshake(socket, 400);
+          return;
+        }
+        const secWebSocketProtocol = req.headers["sec-websocket-protocol"];
+        let protocols = /* @__PURE__ */ new Set();
+        if (secWebSocketProtocol !== void 0) {
+          try {
+            protocols = subprotocol2.parse(secWebSocketProtocol);
+          } catch (err) {
+            const message = "Invalid Sec-WebSocket-Protocol header";
+            abortHandshakeOrEmitwsClientError(this, req, socket, 400, message);
+            return;
+          }
+        }
+        const secWebSocketExtensions = req.headers["sec-websocket-extensions"];
+        const extensions = {};
+        if (this.options.perMessageDeflate && secWebSocketExtensions !== void 0) {
+          const perMessageDeflate = new PerMessageDeflate2({
+            ...this.options.perMessageDeflate,
+            isServer: true,
+            maxPayload: this.options.maxPayload
+          });
+          try {
+            const offers = extension2.parse(secWebSocketExtensions);
+            if (offers[PerMessageDeflate2.extensionName]) {
+              perMessageDeflate.accept(offers[PerMessageDeflate2.extensionName]);
+              extensions[PerMessageDeflate2.extensionName] = perMessageDeflate;
+            }
+          } catch (err) {
+            const message = "Invalid or unacceptable Sec-WebSocket-Extensions header";
+            abortHandshakeOrEmitwsClientError(this, req, socket, 400, message);
+            return;
+          }
+        }
+        if (this.options.verifyClient) {
+          const info = {
+            origin: req.headers[`${version2 === "8" ? "sec-websocket-origin" : "origin"}`],
+            secure: !!(req.socket.authorized || req.socket.encrypted),
+            req
+          };
+          if (this.options.verifyClient.length === 2) {
+            this.options.verifyClient(info, (verified, code, message, headers) => {
+              if (!verified) {
+                return abortHandshake(socket, code || 401, message, headers);
+              }
+              this.completeUpgrade(
+                extensions,
+                key,
+                protocols,
+                req,
+                socket,
+                head,
+                cb
+              );
+            });
+            return;
+          }
+          if (!this.options.verifyClient(info)) return abortHandshake(socket, 401);
+        }
+        this.completeUpgrade(extensions, key, protocols, req, socket, head, cb);
+      }
+      /**
+       * Upgrade the connection to WebSocket.
+       *
+       * @param {Object} extensions The accepted extensions
+       * @param {String} key The value of the `Sec-WebSocket-Key` header
+       * @param {Set} protocols The subprotocols
+       * @param {http.IncomingMessage} req The request object
+       * @param {Duplex} socket The network socket between the server and client
+       * @param {Buffer} head The first packet of the upgraded stream
+       * @param {Function} cb Callback
+       * @throws {Error} If called more than once with the same socket
+       * @private
+       */
+      completeUpgrade(extensions, key, protocols, req, socket, head, cb) {
+        if (!socket.readable || !socket.writable) return socket.destroy();
+        if (socket[kWebSocket]) {
+          throw new Error(
+            "server.handleUpgrade() was called more than once with the same socket, possibly due to a misconfiguration"
+          );
+        }
+        if (this._state > RUNNING) return abortHandshake(socket, 503);
+        const digest = createHash("sha1").update(key + GUID).digest("base64");
+        const headers = [
+          "HTTP/1.1 101 Switching Protocols",
+          "Upgrade: websocket",
+          "Connection: Upgrade",
+          `Sec-WebSocket-Accept: ${digest}`
+        ];
+        const ws = new this.options.WebSocket(null, void 0, this.options);
+        if (protocols.size) {
+          const protocol = this.options.handleProtocols ? this.options.handleProtocols(protocols, req) : protocols.values().next().value;
+          if (protocol) {
+            headers.push(`Sec-WebSocket-Protocol: ${protocol}`);
+            ws._protocol = protocol;
+          }
+        }
+        if (extensions[PerMessageDeflate2.extensionName]) {
+          const params = extensions[PerMessageDeflate2.extensionName].params;
+          const value = extension2.format({
+            [PerMessageDeflate2.extensionName]: [params]
+          });
+          headers.push(`Sec-WebSocket-Extensions: ${value}`);
+          ws._extensions = extensions;
+        }
+        this.emit("headers", headers, req);
+        socket.write(headers.concat("\r\n").join("\r\n"));
+        socket.removeListener("error", socketOnError);
+        ws.setSocket(socket, head, {
+          allowSynchronousEvents: this.options.allowSynchronousEvents,
+          maxBufferedChunks: this.options.maxBufferedChunks,
+          maxFragments: this.options.maxFragments,
+          maxPayload: this.options.maxPayload,
+          skipUTF8Validation: this.options.skipUTF8Validation
+        });
+        if (this.clients) {
+          this.clients.add(ws);
+          ws.on("close", () => {
+            this.clients.delete(ws);
+            if (this._shouldEmitClose && !this.clients.size) {
+              process.nextTick(emitClose, this);
+            }
+          });
+        }
+        cb(ws, req);
+      }
+    };
+    module2.exports = WebSocketServer2;
+    function addListeners(server, map2) {
+      for (const event of Object.keys(map2)) server.on(event, map2[event]);
+      return function removeListeners() {
+        for (const event of Object.keys(map2)) {
+          server.removeListener(event, map2[event]);
+        }
+      };
+    }
+    function emitClose(server) {
+      server._state = CLOSED;
+      server.emit("close");
+    }
+    function socketOnError() {
+      this.destroy();
+    }
+    function abortHandshake(socket, code, message, headers) {
+      message = message || http.STATUS_CODES[code];
+      headers = {
+        Connection: "close",
+        "Content-Type": "text/html",
+        "Content-Length": Buffer.byteLength(message),
+        ...headers
+      };
+      socket.once("finish", socket.destroy);
+      socket.end(
+        `HTTP/1.1 ${code} ${http.STATUS_CODES[code]}\r
+` + Object.keys(headers).map((h) => `${h}: ${headers[h]}`).join("\r\n") + "\r\n\r\n" + message
+      );
+    }
+    function abortHandshakeOrEmitwsClientError(server, req, socket, code, message, headers) {
+      if (server.listenerCount("wsClientError")) {
+        const err = new Error(message);
+        Error.captureStackTrace(err, abortHandshakeOrEmitwsClientError);
+        server.emit("wsClientError", err, socket, req);
+      } else {
+        abortHandshake(socket, code, message, headers);
+      }
+    }
+  }
+});
+
 // src/server/main.ts
 var import_node_crypto = require("node:crypto");
 var import_node_fs2 = require("node:fs");
@@ -36705,69 +40527,34 @@ var StdioServerTransport = class {
   }
 };
 
-// src/canvas/index.html
-var canvas_default = `<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width">
-<title>trippinator: connection test</title>
-<style>
-  body { font: 18px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 10vh auto; padding: 0 1rem; color: #222; background: #fffdf7; }
-  button { font: inherit; font-size: 1.5rem; padding: .8rem 1.6rem; border: 3px solid #222; border-radius: 999px; background: #ffd84d; cursor: pointer; }
-  button.boing { animation: boing .4s; }
-  @keyframes boing { 30% { transform: scale(1.15, .8) } 60% { transform: scale(.9, 1.15) } }
-  li small { color: #666; }
-</style>
-<h1>Poke it</h1>
-<p>Transport: <b id="transport">connecting\u2026</b> <span id="stats"></span></p>
-<button id="poke">poke</button>
-<ol id="log"></ol>
-<script>
-  const query = location.search
-  const $ = (id) => document.getElementById(id)
-  const delays = []
-  $('poke').onclick = () => {
-    $('poke').classList.remove('boing'); void $('poke').offsetWidth; $('poke').classList.add('boing')
-    fetch('/move' + query, { method: 'POST' })
-  }
-  new EventSource('/events' + query).onmessage = ({ data }) => {
-    const event = JSON.parse(data)
-    if (event.transport) $('transport').textContent = event.transport
-    if (event.type === 'move') {
-      const item = document.createElement('li')
-      item.id = 'move-' + event.id
-      item.textContent = '\u2026'
-      $('log').append(item)
-    }
-    if (event.type === 'say') {
-      const item = $('move-' + event.id)
-      if (!item) return
-      const time = document.createElement('small')
-      time.textContent = \` \${(event.delayMs / 1000).toFixed(1)} s\`
-      item.replaceChildren(event.line, time)
-      delays.push(event.delayMs)
-      const sorted = [...delays].sort((a, b) => a - b)
-      $('stats').textContent = \`\xB7 \${delays.length} answers, middle delay \${(sorted[sorted.length >> 1] / 1000).toFixed(1)} s\`
-    }
-  }
-</script>
-</html>
-`;
+// node_modules/ws/wrapper.mjs
+var import_stream = __toESM(require_stream(), 1);
+var import_extension = __toESM(require_extension(), 1);
+var import_permessage_deflate = __toESM(require_permessage_deflate(), 1);
+var import_receiver = __toESM(require_receiver(), 1);
+var import_sender = __toESM(require_sender(), 1);
+var import_subprotocol = __toESM(require_subprotocol(), 1);
+var import_websocket = __toESM(require_websocket(), 1);
+var import_websocket_server = __toESM(require_websocket_server(), 1);
+
+// build/index.html
+var build_default = '<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="utf-8" />\n    <meta name="viewport" content="width=device-width,initial-scale=1" />\n    <link rel="icon" href="data:," />\n    <title>trippinator</title>\n    <script type="module" crossorigin>var e=(e,t)=>()=>(t||(e((t={exports:{}}).exports,t,t.exports),e=null),t.exports);(function(){let e=document.createElement(`link`).relList;if(e&&e.supports&&e.supports(`modulepreload`))return;for(let e of document.querySelectorAll(`link[rel="modulepreload"]`))t(e);new MutationObserver(e=>{for(let n of e)if(n.type===`childList`)for(let e of n.addedNodes)e.tagName===`LINK`&&e.rel===`modulepreload`&&t(e)}).observe(document,{childList:!0,subtree:!0});function t(e){var t;if(e.ep)return;e.ep=!0;let n=(t={},e.integrity&&(t.integrity=e.integrity),e.referrerPolicy&&(t.referrerPolicy=e.referrerPolicy),t.credentials=e.crossOrigin===`use-credentials`?`include`:e.crossOrigin===`anonymous`?`omit`:`same-origin`,t);fetch(e.href,n)}})();var t=e((e=>{function t(e,t){var n=e.length;for(e.push(t);0<n;){var r=n-1>>>1,a=e[r];if(0<i(a,t))e[r]=t,e[n]=a,n=r;else break}}function n(e){return e.length===0?null:e[0]}function r(e){if(e.length===0)return null;var t=e[0],n=e.pop();if(n!==t){e[0]=n;for(var r=0,a=e.length,o=a>>>1;r<o;){var s=2*(r+1)-1,c=e[s],l=s+1,u=e[l];if(0>i(c,n))l<a&&0>i(u,c)?(e[r]=u,e[l]=n,r=l):(e[r]=c,e[s]=n,r=s);else if(l<a&&0>i(u,n))e[r]=u,e[l]=n,r=l;else break}}return t}function i(e,t){var n=e.sortIndex-t.sortIndex;return n===0?e.id-t.id:n}if(e.unstable_now=void 0,typeof performance==`object`&&typeof performance.now==`function`){var a=performance;e.unstable_now=function(){return a.now()}}else{var o=Date,s=o.now();e.unstable_now=function(){return o.now()-s}}var c=[],l=[],u=1,d=null,f=3,p=!1,m=!1,h=!1,g=!1,_=typeof setTimeout==`function`?setTimeout:null,v=typeof clearTimeout==`function`?clearTimeout:null,y=typeof setImmediate<`u`?setImmediate:null;function b(e){for(var i=n(l);i!==null;){if(i.callback===null)r(l);else if(i.startTime<=e)r(l),i.sortIndex=i.expirationTime,t(c,i);else break;i=n(l)}}function ee(e){if(h=!1,b(e),!m){if(n(c)!==null)m=!0,te||(te=!0,ae());else{var t=n(l);t!==null&&ce(ee,t.startTime-e)}}}var te=!1,ne=-1,x=5,re=-1;function S(){return g?!0:!(e.unstable_now()-re<x)}function ie(){if(g=!1,te){var t=e.unstable_now();re=t;var i=!0;try{e:{m=!1,h&&(h=!1,v(ne),ne=-1),p=!0;var a=f;try{t:{for(b(t),d=n(c);d!==null&&!(d.expirationTime>t&&S());){var o=d.callback;if(typeof o==`function`){d.callback=null,f=d.priorityLevel;var s=o(d.expirationTime<=t);if(t=e.unstable_now(),typeof s==`function`){d.callback=s,b(t),i=!0;break t}d===n(c)&&r(c),b(t)}else r(c);d=n(c)}if(d!==null)i=!0;else{var u=n(l);u!==null&&ce(ee,u.startTime-t),i=!1}}break e}finally{d=null,f=a,p=!1}i=void 0}}finally{i?ae():te=!1}}}var ae;if(typeof y==`function`)ae=function(){y(ie)};else if(typeof MessageChannel<`u`){var oe=new MessageChannel,se=oe.port2;oe.port1.onmessage=ie,ae=function(){se.postMessage(null)}}else ae=function(){_(ie,0)};function ce(t,n){ne=_(function(){t(e.unstable_now())},n)}e.unstable_IdlePriority=5,e.unstable_ImmediatePriority=1,e.unstable_LowPriority=4,e.unstable_NormalPriority=3,e.unstable_Profiling=null,e.unstable_UserBlockingPriority=2,e.unstable_cancelCallback=function(e){e.callback=null},e.unstable_forceFrameRate=function(e){0>e||125<e?console.error(`forceFrameRate takes a positive int between 0 and 125, forcing frame rates higher than 125 fps is not supported`):x=0<e?Math.floor(1e3/e):5},e.unstable_getCurrentPriorityLevel=function(){return f},e.unstable_next=function(e){switch(f){case 1:case 2:case 3:var t=3;break;default:t=f}var n=f;f=t;try{return e()}finally{f=n}},e.unstable_requestPaint=function(){g=!0},e.unstable_runWithPriority=function(e,t){switch(e){case 1:case 2:case 3:case 4:case 5:break;default:e=3}var n=f;f=e;try{return t()}finally{f=n}},e.unstable_scheduleCallback=function(r,i,a){var o=e.unstable_now();switch(typeof a==`object`&&a?(a=a.delay,a=typeof a==`number`&&0<a?o+a:o):a=o,r){case 1:var s=-1;break;case 2:s=250;break;case 5:s=0x3fffffff;break;case 4:s=1e4;break;default:s=5e3}return s=a+s,r={id:u++,callback:i,priorityLevel:r,startTime:a,expirationTime:s,sortIndex:-1},a>o?(r.sortIndex=a,t(l,r),n(c)===null&&r===n(l)&&(h?(v(ne),ne=-1):h=!0,ce(ee,a-o))):(r.sortIndex=s,t(c,r),m||p||(m=!0,te||(te=!0,ae()))),r},e.unstable_shouldYield=S,e.unstable_wrapCallback=function(e){var t=f;return function(){var n=f;f=t;try{return e.apply(this,arguments)}finally{f=n}}}})),n=e(((e,n)=>{n.exports=t()})),r=e((e=>{var t=Symbol.for(`react.transitional.element`),n=Symbol.for(`react.portal`),r=Symbol.for(`react.fragment`),i=Symbol.for(`react.strict_mode`),a=Symbol.for(`react.profiler`),o=Symbol.for(`react.consumer`),s=Symbol.for(`react.context`),c=Symbol.for(`react.forward_ref`),l=Symbol.for(`react.suspense`),u=Symbol.for(`react.memo`),d=Symbol.for(`react.lazy`),f=Symbol.for(`react.activity`),p=Symbol.for(`react.view_transition`),m=Symbol.iterator,h={isMounted:function(){return!1},enqueueForceUpdate:function(){},enqueueReplaceState:function(){},enqueueSetState:function(){}},g=Object.assign,_={};function v(e,t,n){this.props=e,this.context=t,this.refs=_,this.updater=n||h}v.prototype.isReactComponent={},v.prototype.setState=function(e,t){if(typeof e!=`object`&&typeof e!=`function`&&e!=null)throw Error(`takes an object of state variables to update or a function which returns an object of state variables.`);this.updater.enqueueSetState(this,e,t,`setState`)},v.prototype.forceUpdate=function(e){this.updater.enqueueForceUpdate(this,e,`forceUpdate`)};function y(){}y.prototype=v.prototype;function b(e,t,n){this.props=e,this.context=t,this.refs=_,this.updater=n||h}var ee=b.prototype=new y;ee.constructor=b,g(ee,v.prototype),ee.isPureReactComponent=!0;var te=Array.isArray;function ne(){}var x={H:null,A:null,T:null,S:null},re=Object.prototype.hasOwnProperty;function S(e,n,r){var i=r.ref;return{$$typeof:t,type:e,key:n,ref:i===void 0?null:i,props:r}}function ie(e){return typeof e==`object`&&!!e&&e.$$typeof===t}var ae=/\\/+/g;function oe(e,t){return typeof e==`object`&&e&&e.key!=null?function(e){var t={"=":`=0`,":":`=2`};return`$`+e.replace(/[=:]/g,function(e){return t[e]})}(``+e.key):t.toString(36)}function se(e){switch(e.status){case`fulfilled`:return e.value;case`rejected`:throw e.reason;default:switch(typeof e.status==`string`?e.then(ne,ne):(e.status=`pending`,e.then(function(t){e.status===`pending`&&(e.status=`fulfilled`,e.value=t)},function(t){e.status===`pending`&&(e.status=`rejected`,e.reason=t)})),e.status){case`fulfilled`:return e.value;case`rejected`:throw e.reason}}throw e}function ce(e,r,i,a,o){var s=typeof e;(s===`undefined`||s===`boolean`)&&(e=null);var c=!1;if(e===null)c=!0;else switch(s){case`bigint`:case`string`:case`number`:c=!0;break;case`object`:switch(e.$$typeof){case t:case n:c=!0;break;case d:return c=e._init,ce(c(e._payload),r,i,a,o)}}if(c)return o=o(e),c=a===``?`.`+oe(e,0):a,te(o)?(i=``,c!=null&&(i=c.replace(ae,`$&/`)+`/`),ce(o,r,i,``,function(e){return e})):o!=null&&(ie(o)&&(o=function(e,t){return S(e.type,t,e.props)}(o,i+(o.key==null||e&&e.key===o.key?``:(``+o.key).replace(ae,`$&/`)+`/`)+c)),r.push(o)),1;c=0;var l=a===``?`.`:a+`:`;if(te(e))for(var u=0;u<e.length;u++)a=e[u],s=l+oe(a,u),c+=ce(a,r,i,s,o);else if(typeof(u=function(e){return typeof e!=`object`||!e?null:typeof(e=m&&e[m]||e[`@@iterator`])==`function`?e:null}(e))==`function`)for(e=u.call(e),u=0;!(a=e.next()).done;)a=a.value,s=l+oe(a,u++),c+=ce(a,r,i,s,o);else if(s===`object`){if(typeof e.then==`function`)return ce(se(e),r,i,a,o);throw r=String(e),Error(`Objects are not valid as a React child (found: `+(r===`[object Object]`?`object with keys {`+Object.keys(e).join(`, `)+`}`:r)+`). If you meant to render a collection of children, use an array instead.`)}return c}function le(e,t,n){if(e==null)return e;var r=[],i=0;return ce(e,r,``,``,function(e){return t.call(n,e,i++)}),r}function ue(e){if(e._status===-1){var t=(0,e._result)();t.then(function(n){(e._status===0||e._status===-1)&&(e._status=1,e._result=n,t.status===void 0&&(t.status=`fulfilled`,t.value=n))},function(n){(e._status===0||e._status===-1)&&(e._status=2,e._result=n,t.status===void 0&&(t.status=`rejected`,t.reason=n))}),e._status===-1&&(e._status=0,e._result=t)}if(e._status===1)return e._result.default;throw e._result}var de=typeof reportError==`function`?reportError:function(e){if(typeof window==`object`&&typeof window.ErrorEvent==`function`){var t=new window.ErrorEvent(`error`,{bubbles:!0,cancelable:!0,message:typeof e==`object`&&e&&typeof e.message==`string`?String(e.message):String(e),error:e});if(!window.dispatchEvent(t))return}else if(typeof process==`object`&&typeof process.emit==`function`){process.emit(`uncaughtException`,e);return}console.error(e)};function fe(e){var t=x.T,n={};n.types=t===null?null:t.types,x.T=n;try{var r=e(),i=x.S;i!==null&&i(n,r),typeof r==`object`&&r&&typeof r.then==`function`&&r.then(ne,de)}catch(e){de(e)}finally{t!==null&&n.types!==null&&(t.types=n.types),x.T=t}}function pe(e){var t=x.T;if(t!==null){var n=t.types;n===null?t.types=[e]:n.indexOf(e)===-1&&n.push(e)}else fe(pe.bind(null,e))}var me={map:le,forEach:function(e,t,n){le(e,function(){t.apply(this,arguments)},n)},count:function(e){var t=0;return le(e,function(){t++}),t},toArray:function(e){return le(e,function(e){return e})||[]},only:function(e){if(!ie(e))throw Error(`React.Children.only expected to receive a single React element child.`);return e}};e.Activity=f,e.Children=me,e.Component=v,e.Fragment=r,e.Profiler=a,e.PureComponent=b,e.StrictMode=i,e.Suspense=l,e.ViewTransition=p,e.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE=x,e.__COMPILER_RUNTIME={__proto__:null,c:function(e){return x.H.useMemoCache(e)}},e.addTransitionType=pe,e.cache=function(e){return function(){return e.apply(null,arguments)}},e.cacheSignal=function(){return null},e.cloneElement=function(e,t,n){if(e==null)throw Error(`The argument must be a React element, but you passed `+e+`.`);var r=g({},e.props),i=e.key;if(t!=null)for(a in t.key!==void 0&&(i=``+t.key),t)!re.call(t,a)||a===`key`||a===`__self`||a===`__source`||a===`ref`&&t.ref===void 0||(r[a]=t[a]);var a=arguments.length-2;if(a===1)r.children=n;else if(1<a){for(var o=Array(a),s=0;s<a;s++)o[s]=arguments[s+2];r.children=o}return S(e.type,i,r)},e.createContext=function(e){return e={$$typeof:s,_currentValue:e,_currentValue2:e,_threadCount:0,Provider:null,Consumer:null},e.Provider=e,e.Consumer={$$typeof:o,_context:e},e},e.createElement=function(e,t,n){var r,i={},a=null;if(t!=null)for(r in t.key!==void 0&&(a=``+t.key),t)re.call(t,r)&&r!==`key`&&r!==`__self`&&r!==`__source`&&(i[r]=t[r]);var o=arguments.length-2;if(o===1)i.children=n;else if(1<o){for(var s=Array(o),c=0;c<o;c++)s[c]=arguments[c+2];i.children=s}if(e&&e.defaultProps)for(r in o=e.defaultProps)i[r]===void 0&&(i[r]=o[r]);return S(e,a,i)},e.createRef=function(){return{current:null}},e.forwardRef=function(e){return{$$typeof:c,render:e}},e.isValidElement=ie,e.lazy=function(e){return{$$typeof:d,_payload:{_status:-1,_result:e},_init:ue}},e.memo=function(e,t){return{$$typeof:u,type:e,compare:t===void 0?null:t}},e.startTransition=fe,e.unstable_useCacheRefresh=function(){return x.H.useCacheRefresh()},e.use=function(e){return x.H.use(e)},e.useActionState=function(e,t,n){return x.H.useActionState(e,t,n)},e.useCallback=function(e,t){return x.H.useCallback(e,t)},e.useContext=function(e){return x.H.useContext(e)},e.useDebugValue=function(){},e.useDeferredValue=function(e,t){return x.H.useDeferredValue(e,t)},e.useEffect=function(e,t){return x.H.useEffect(e,t)},e.useEffectEvent=function(e){return x.H.useEffectEvent(e)},e.useId=function(){return x.H.useId()},e.useImperativeHandle=function(e,t,n){return x.H.useImperativeHandle(e,t,n)},e.useInsertionEffect=function(e,t){return x.H.useInsertionEffect(e,t)},e.useLayoutEffect=function(e,t){return x.H.useLayoutEffect(e,t)},e.useMemo=function(e,t){return x.H.useMemo(e,t)},e.useOptimistic=function(e,t){return x.H.useOptimistic(e,t)},e.useReducer=function(e,t,n){return x.H.useReducer(e,t,n)},e.useRef=function(e){return x.H.useRef(e)},e.useState=function(e){return x.H.useState(e)},e.useSyncExternalStore=function(e,t,n){return x.H.useSyncExternalStore(e,t,n)},e.useTransition=function(){return x.H.useTransition()},e.version=`19.3.1`})),i=e(((e,t)=>{t.exports=r()})),a=e((e=>{var t=i();function n(e){var t=`https://react.dev/errors/`+e;if(1<arguments.length){t+=`?args[]=`+encodeURIComponent(arguments[1]);for(var n=2;n<arguments.length;n++)t+=`&args[]=`+encodeURIComponent(arguments[n])}return`Minified React error #`+e+`; visit `+t+` for the full message or use the non-minified dev environment for full errors and additional helpful warnings.`}function r(){}var a={d:{f:r,r:function(){throw Error(n(522))},D:r,C:r,L:r,m:r,X:r,S:r,M:r},p:0,findDOMNode:null},o=Symbol.for(`react.portal`),s=Symbol.for(`react.recoverable`),c=Symbol.for(`react.optimistic_key`),l=t.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;function u(e,t){if(e===`font`)return``;if(typeof t==`string`)return t===`use-credentials`?t:``}e.__DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE=a,e.browser=function(e){return{$$typeof:s,_reason:e}},e.createPortal=function(e,t){var r=2<arguments.length&&arguments[2]!==void 0?arguments[2]:null;if(!t||t.nodeType!==1&&t.nodeType!==9&&t.nodeType!==11)throw Error(n(299));return function(e,t,n){var r=3<arguments.length&&arguments[3]!==void 0?arguments[3]:null;return{$$typeof:o,key:r==null?null:r===c?c:``+r,children:e,containerInfo:t,implementation:n}}(e,t,null,r)},e.flushSync=function(e){var t=l.T,n=a.p;try{if(l.T=null,a.p=2,e)return e()}finally{l.T=t,a.p=n,a.d.f()}},e.preconnect=function(e,t){typeof e==`string`&&(t?(t=t.crossOrigin,t=typeof t==`string`?t===`use-credentials`?t:``:void 0):t=null,a.d.C(e,t))},e.prefetchDNS=function(e){typeof e==`string`&&a.d.D(e)},e.preinit=function(e,t){if(typeof e==`string`&&t&&typeof t.as==`string`){var n=t.as,r=u(n,t.crossOrigin),i=typeof t.integrity==`string`?t.integrity:void 0,o=typeof t.fetchPriority==`string`?t.fetchPriority:void 0;n===`style`?a.d.S(e,typeof t.precedence==`string`?t.precedence:void 0,{crossOrigin:r,integrity:i,fetchPriority:o}):n===`script`&&a.d.X(e,{crossOrigin:r,integrity:i,fetchPriority:o,nonce:typeof t.nonce==`string`?t.nonce:void 0})}},e.preinitModule=function(e,t){if(typeof e==`string`){if(typeof t==`object`&&t){if(t.as==null||t.as===`script`){var n=u(t.as,t.crossOrigin);a.d.M(e,{crossOrigin:n,integrity:typeof t.integrity==`string`?t.integrity:void 0,nonce:typeof t.nonce==`string`?t.nonce:void 0,fetchPriority:typeof t.fetchPriority==`string`?t.fetchPriority:void 0})}}else t??a.d.M(e)}},e.preload=function(e,t){if(typeof e==`string`&&typeof t==`object`&&t&&typeof t.as==`string`){var n=t.as,r=u(n,t.crossOrigin);a.d.L(e,n,{crossOrigin:r,integrity:typeof t.integrity==`string`?t.integrity:void 0,nonce:typeof t.nonce==`string`?t.nonce:void 0,type:typeof t.type==`string`?t.type:void 0,fetchPriority:typeof t.fetchPriority==`string`?t.fetchPriority:void 0,referrerPolicy:typeof t.referrerPolicy==`string`?t.referrerPolicy:void 0,imageSrcSet:typeof t.imageSrcSet==`string`?t.imageSrcSet:void 0,imageSizes:typeof t.imageSizes==`string`?t.imageSizes:void 0,media:typeof t.media==`string`?t.media:void 0})}},e.preloadModule=function(e,t){if(typeof e==`string`){if(t){var n=u(t.as,t.crossOrigin);a.d.m(e,{as:typeof t.as==`string`&&t.as!==`script`?t.as:void 0,crossOrigin:n,integrity:typeof t.integrity==`string`?t.integrity:void 0,nonce:typeof t.nonce==`string`?t.nonce:void 0,fetchPriority:typeof t.fetchPriority==`string`?t.fetchPriority:void 0})}else a.d.m(e)}},e.requestFormReset=function(e){a.d.r(e)},e.unstable_batchedUpdates=function(e,t){return e(t)},e.useFormState=function(e,t,n){return l.H.useFormState(e,t,n)},e.useFormStatus=function(){return l.H.useHostTransitionStatus()},e.version=`19.3.1`})),o=e(((e,t)=>{function n(){if(typeof __REACT_DEVTOOLS_GLOBAL_HOOK__<`u`&&typeof __REACT_DEVTOOLS_GLOBAL_HOOK__.checkDCE==`function`)try{__REACT_DEVTOOLS_GLOBAL_HOOK__.checkDCE(n)}catch(e){console.error(e)}}n(),t.exports=a()})),s=e((e=>{var t=n(),r=i(),a=o();function s(e){var t=`https://react.dev/errors/`+e;if(1<arguments.length){t+=`?args[]=`+encodeURIComponent(arguments[1]);for(var n=2;n<arguments.length;n++)t+=`&args[]=`+encodeURIComponent(arguments[n])}return`Minified React error #`+e+`; visit `+t+` for the full message or use the non-minified dev environment for full errors and additional helpful warnings.`}function c(e){for(var t=e,n=t;n&&!n.alternate;)(t=n).flags&4098&&(e=t.return),n=t.return;for(;t.return;)t=t.return;return t.tag===3?e:null}function l(e){if(e.tag===13){var t=e.memoizedState;if(t===null&&(e=e.alternate)!==null&&(t=e.memoizedState),t!==null)return t.dehydrated}return null}function u(e){if(e.tag===31){var t=e.memoizedState;if(t===null&&(e=e.alternate)!==null&&(t=e.memoizedState),t!==null)return t.dehydrated}return null}function d(e){if(c(e)!==e)throw Error(s(188))}function f(e){var t=e.alternate;if(!t){if((t=c(e))===null)throw Error(s(188));return t===e?e:null}for(var n=e,r=t;;){var i=n.return;if(i===null)break;var a=i.alternate;if(a===null){if((r=i.return)!==null){n=r;continue}break}if(i.child===a.child){for(a=i.child;a;){if(a===n)return d(i),e;if(a===r)return d(i),t;a=a.sibling}throw Error(s(188))}if(n.return!==r.return)n=i,r=a;else{for(var o=!1,l=i.child;l;){if(l===n){o=!0,n=i,r=a;break}if(l===r){o=!0,r=i,n=a;break}l=l.sibling}if(!o){for(l=a.child;l;){if(l===n){o=!0,n=a,r=i;break}if(l===r){o=!0,r=a,n=i;break}l=l.sibling}if(!o)throw Error(s(189))}}if(n.alternate!==r)throw Error(s(190))}if(n.tag!==3)throw Error(s(188));return n.stateNode.current===n?e:t}function p(e){var t=e.tag;if(t===5||t===26||t===27||t===6)return e;for(e=e.child;e!==null;){if((t=p(e))!==null)return t;e=e.sibling}return null}function m(e,t,n,r,i,a){for(;e!==null;){if((e.tag===5||e.tag===27||e.tag===6)&&n(e,r,i,a)||(e.tag!==22||e.memoizedState===null)&&(t||e.tag!==5&&e.tag!==27)&&m(e.child,t,n,r,i,a))return!0;e=e.sibling}return!1}function h(e){for(e=e.return;e!==null;){if(e.tag===3||e.tag===5||e.tag===27)return e;e=e.return}return null}function g(e){var t=!1;for(e=e.return;e!==null&&(e.tag===4&&(t=!0),e.tag!==3&&e.tag!==5&&e.tag!==27);)e=e.return;return t}function _(e){var t=[null,null],n=h(e);return n===null||v(t,e,n.child,{foundSelf:!1}),t}function v(e,t,n,r){for(;n!==null;){if(n===t)r.foundSelf=!0;else if(n.tag===5||n.tag===27||n.tag===6){if(r.foundSelf)return e[1]=n,!0;e[0]=n}else if((n.tag!==22||n.memoizedState===null)&&v(e,t,n.child,r))return!0;n=n.sibling}return!1}function y(e){switch(e.tag){case 5:case 27:case 6:return e.stateNode;case 3:return e.stateNode.containerInfo;default:throw Error(s(559))}}var b=null,ee=null;function te(e,t,n){return e===n||e===t&&(b=e,!0)}function ne(e,t,n){return e===n?(ee=e,!1):e===t&&(ee!==null&&(b=e),!0)}function x(e){if(e===null)return null;do e=e===null?null:e.return;while(e&&e.tag!==5&&e.tag!==27&&e.tag!==3);return e||null}function re(e,t,n){for(var r=0,i=e;i;i=n(i))r++;i=0;for(var a=t;a;a=n(a))i++;for(;0<r-i;)e=n(e),r--;for(;0<i-r;)t=n(t),i--;for(;r--;){if(e===t||t!==null&&e===t.alternate)return e;e=n(e),t=n(t)}return null}var S=Object.assign,ie=Symbol.for(`react.element`),ae=Symbol.for(`react.transitional.element`),oe=Symbol.for(`react.portal`),se=Symbol.for(`react.fragment`),ce=Symbol.for(`react.strict_mode`),le=Symbol.for(`react.profiler`),ue=Symbol.for(`react.consumer`),de=Symbol.for(`react.context`),fe=Symbol.for(`react.forward_ref`),pe=Symbol.for(`react.suspense`),me=Symbol.for(`react.suspense_list`),he=Symbol.for(`react.memo`),ge=Symbol.for(`react.lazy`),_e=Symbol.for(`react.activity`),ve=Symbol.for(`react.legacy_hidden`),ye=Symbol.for(`react.memo_cache_sentinel`),be=Symbol.for(`react.view_transition`),xe=Symbol.for(`react.recoverable`),Se=Symbol.iterator;function Ce(e){return typeof e!=`object`||!e?null:typeof(e=Se&&e[Se]||e[`@@iterator`])==`function`?e:null}var we=Symbol.for(`react.client.reference`);function Te(e){if(e==null)return null;if(typeof e==`function`)return e.$$typeof===we?null:e.displayName||e.name||null;if(typeof e==`string`)return e;switch(e){case se:return`Fragment`;case le:return`Profiler`;case ce:return`StrictMode`;case pe:return`Suspense`;case me:return`SuspenseList`;case _e:return`Activity`;case be:return`ViewTransition`}if(typeof e==`object`)switch(e.$$typeof){case oe:return`Portal`;case de:return e.displayName||`Context`;case ue:return(e._context.displayName||`Context`)+`.Consumer`;case fe:var t=e.render;return e=e.displayName,e||=(e=t.displayName||t.name||``)===``?`ForwardRef`:`ForwardRef(`+e+`)`;case he:return(t=e.displayName||null)===null?Te(e.type)||`Memo`:t;case ge:t=e._payload,e=e._init;try{return Te(e(t))}catch{}}return null}var Ee=Array.isArray,C=r.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE,w=a.__DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE,T={pending:!1,data:null,method:null,action:null},et=[],tt=-1;function nt(e){return{current:e}}function E(e){0>tt||(e.current=et[tt],et[tt]=null,tt--)}function D(e,t){tt++,et[tt]=e.current,e.current=t}var rt=nt(null),it=nt(null),at=nt(null),ot=nt(null);function st(e,t){switch(D(at,t),D(it,e),D(rt,null),t.nodeType){case 9:case 11:e=(e=t.documentElement)&&(e=e.namespaceURI)?ib(e):0;break;default:if(e=t.tagName,t=t.namespaceURI)t=ib(t),e=ab(t,e);else switch(e){case`svg`:e=1;break;case`math`:e=2;break;default:e=0}}E(rt),D(rt,e)}function ct(){E(rt),E(it),E(at)}function lt(e){var t=e.memoizedState;t!==null&&(_5._currentValue=t.memoizedState,D(ot,e)),t=rt.current;var n=ab(t,e.type);t!==n&&(D(it,e),D(rt,n))}function ut(e){it.current===e&&(E(rt),E(it)),ot.current===e&&(E(ot),_5._currentValue=T)}var dt,ft;function pt(e){if(dt===void 0)try{throw Error()}catch(e){var t=e.stack.trim().match(/\\n( *(at )?)/);dt=t&&t[1]||``,ft=-1<e.stack.indexOf(`\n    at`)?` (<anonymous>)`:-1<e.stack.indexOf(`@`)?`@unknown:0:0`:``}return`\n`+dt+e+ft}var mt=!1;function ht(e,t){if(!e||mt)return``;mt=!0;var n=Error.prepareStackTrace;Error.prepareStackTrace=void 0;try{var r={DetermineComponentFrameRoot:function(){try{if(t){var n=function(){throw Error()};if(Object.defineProperty(n.prototype,"props",{set:function(){throw Error()}}),typeof Reflect==`object`&&Reflect.construct){try{Reflect.construct(n,[])}catch(e){var r=e}Reflect.construct(e,[],n)}else{try{n.call()}catch(e){r=e}n=!1;try{var i=Object.getOwnPropertyDescriptor(e.prototype,`props`);Object.defineProperty(e.prototype,"props",{configurable:!0,set:function(){throw Error()}}),n=!0,new e}finally{n&&(i===void 0?delete e.prototype.props:Object.defineProperty(e.prototype,"props",i))}}}else{try{throw Error()}catch(e){r=e}(n=e())&&typeof n.catch==`function`&&n.catch(function(){})}}catch(e){if(e&&r&&typeof e.stack==`string`)return[e.stack,r.stack]}return[null,null]}};r.DetermineComponentFrameRoot.displayName=`DetermineComponentFrameRoot`;var i=Object.getOwnPropertyDescriptor(r.DetermineComponentFrameRoot,`name`);i&&i.configurable&&Object.defineProperty(r.DetermineComponentFrameRoot,"name",{value:`DetermineComponentFrameRoot`});var a=r.DetermineComponentFrameRoot(),o=a[0],s=a[1];if(o&&s){var c=o.split(`\n`),l=s.split(`\n`);for(i=r=0;r<c.length&&!c[r].includes(`DetermineComponentFrameRoot`);)r++;for(;i<l.length&&!l[i].includes(`DetermineComponentFrameRoot`);)i++;if(r===c.length||i===l.length)for(r=c.length-1,i=l.length-1;1<=r&&0<=i&&c[r]!==l[i];)i--;for(;1<=r&&0<=i;r--,i--)if(c[r]!==l[i]){if(r!==1||i!==1)do if(r--,i--,0>i||c[r]!==l[i]){var u=`\n`+c[r].replace(` at new `,` at `);return e.displayName&&u.includes(`<anonymous>`)&&(u=u.replace(`<anonymous>`,e.displayName)),u}while(1<=r&&0<=i);break}}}finally{mt=!1,Error.prepareStackTrace=n}return(n=e?e.displayName||e.name:``)?pt(n):``}function gt(e,t){switch(e.tag){case 26:case 27:case 5:return pt(e.type);case 16:return pt(`Lazy`);case 13:return e.child!==t&&t!==null?pt(`Suspense Fallback`):pt(`Suspense`);case 19:return pt(`SuspenseList`);case 0:case 15:return ht(e.type,!1);case 11:return ht(e.type.render,!1);case 1:return ht(e.type,!0);case 31:return pt(`Activity`);case 30:return pt(`ViewTransition`);default:return``}}function _t(e){try{var t=``,n=null;do t+=gt(e,n),n=e,e=e.return;while(e);return t}catch(e){return`\nError generating stack: `+e.message+`\n`+e.stack}}var vt=Object.prototype.hasOwnProperty,yt=t.unstable_scheduleCallback,bt=t.unstable_cancelCallback,xt=t.unstable_shouldYield,St=t.unstable_requestPaint,Ct=t.unstable_now,wt=t.unstable_getCurrentPriorityLevel,Tt=t.unstable_ImmediatePriority,Et=t.unstable_UserBlockingPriority,en=t.unstable_NormalPriority,tn=t.unstable_LowPriority,nn=t.unstable_IdlePriority,rn=t.log,an=t.unstable_setDisableYieldValue,on=null,sn=null;function cn(e){if(typeof rn==`function`&&an(e),sn&&typeof sn.setStrictMode==`function`)try{sn.setStrictMode(on,e)}catch{}}var ln=Math.clz32?Math.clz32:function(e){return(e>>>=0)==0?32:31-(un(e)/dn|0)|0},un=Math.log,dn=Math.LN2,fn=256,pn=262144,mn=4194304;function hn(e){var t=e&42;if(t!==0)return t;switch(e&-e){case 1:return 1;case 2:return 2;case 4:return 4;case 8:return 8;case 16:return 16;case 32:return 32;case 64:return 64;case 128:return 128;case 256:case 512:case 1024:case 2048:case 4096:case 8192:case 16384:case 32768:case 65536:case 131072:return e&-e;case 262144:case 524288:case 1048576:case 2097152:return e&3932160;case 4194304:case 8388608:case 16777216:case 33554432:return e&62914560;case 67108864:return 67108864;case 0x8000000:return 0x8000000;case 268435456:return 268435456;case 536870912:return 536870912;case 0x40000000:return 0;default:return e}}function gn(e,t,n){var r=e.pendingLanes;if(r===0)return 0;var i=0,a=e.suspendedLanes,o=e.pingedLanes;e=e.warmLanes;var s=r&0x7ffffff;return s===0?(s=r&~a)===0?o===0?n||(n=r&~e)!==0&&(i=hn(n)):i=hn(o):i=hn(s):(r=s&~a)===0?(o&=s)===0?n||(n=s&~e)!==0&&(i=hn(n)):i=hn(o):i=hn(r),i===0?0:t!==0&&t!==i&&(t&a)===0&&(a=i&-i,n=t&-t,a>=n||a===32&&n&4194048)?t:i}function _n(e,t){return(e.pendingLanes&~(e.suspendedLanes&~e.pingedLanes)&t)===0}function vn(e,t){t&8&&(t|=t&32);var n=e.entangledLanes;if(n!==0)for(e=e.entanglements,n&=t;0<n;){var r=31-ln(n),i=1<<r;t|=e[r],n&=~i}return t}function yn(e,t){switch(e){case 1:case 2:case 4:case 8:case 64:return t+250;case 16:case 32:case 128:case 256:case 512:case 1024:case 2048:case 4096:case 8192:case 16384:case 32768:case 65536:case 131072:case 262144:case 524288:case 1048576:case 2097152:return t+5e3;default:return-1}}function bn(){var e=mn;return!((mn<<=1)&62914560)&&(mn=4194304),e}function xn(e){for(var t=[],n=0;31>n;n++)t.push(e);return t}function Sn(e,t){e.pendingLanes|=t,t!==268435456&&(e.suspendedLanes=0,e.pingedLanes=0,e.warmLanes=0)}function Cn(e,t,n,r,i,a){var o=e.pendingLanes;e.pendingLanes=n,e.suspendedLanes=0,e.pingedLanes=0,e.warmLanes=0,e.expiredLanes&=n,e.entangledLanes&=n,e.errorRecoveryDisabledLanes&=n,e.shellSuspendCounter=0;var s=e.entanglements,c=e.expirationTimes,l=e.hiddenUpdates;for(n=o&~n;0<n;){var u=31-ln(n),d=1<<u;s[u]=0,c[u]=-1;var f=l[u];if(f!==null)for(l[u]=null,u=0;u<f.length;u++){var p=f[u];p!==null&&(p.lane&=-536870913)}n&=~d}r!==0&&wn(e,r,0),a!==0&&i===0&&e.tag!==0&&(e.suspendedLanes|=a&~(o&~t))}function wn(e,t,n){e.pendingLanes|=t,e.suspendedLanes&=~t;var r=31-ln(t);e.entangledLanes|=t,e.entanglements[r]=e.entanglements[r]|0x40000000|n&261930}function Tn(e,t){var n=e.entangledLanes|=t;for(e=e.entanglements;n;){var r=31-ln(n),i=1<<r;i&t|e[r]&t&&(e[r]|=t),n&=~i}}function En(e,t){var n=t&-t;return((n=n&42?1:er(n))&(e.suspendedLanes|t))===0?n:0}function er(e){switch(e){case 2:e=1;break;case 8:e=4;break;case 32:e=16;break;case 256:case 512:case 1024:case 2048:case 4096:case 8192:case 16384:case 32768:case 65536:case 131072:case 262144:case 524288:case 1048576:case 2097152:case 4194304:case 8388608:case 16777216:case 33554432:e=128;break;case 268435456:e=0x8000000;break;default:e=0}return e}function tr(e){return e&=-e,2<e?8<e?e&0x7ffffff?32:268435456:8:2}function nr(){var e=w.p;return e===0?(e=window.event)===void 0?32:a7(e.type):e}function rr(e,t){var n=w.p;try{return w.p=e,t()}finally{w.p=n}}var ir=Math.random().toString(36).slice(2),ar=`__reactFiber$`+ir,or=`__reactProps$`+ir,sr=`__reactContainer$`+ir,cr=`__reactEvents$`+ir,lr=`__reactListeners$`+ir,ur=`__reactHandles$`+ir,dr=`__reactResources$`+ir,fr=`__reactMarker$`+ir,pr=`__reactLoad$`+ir;function mr(e){delete e[ar],delete e[or],delete e[lr],delete e[ur]}function hr(e){var t;if(t=e[ar])return t;for(var n=e.parentNode;n;){if(t=n[sr]||n[ar]){if(n=t.alternate,t.child!==null||n!==null&&n.child!==null)for(e=ax(e);e!==null;){if(n=e[ar])return n;e=ax(e)}return t}e=n,n=e.parentNode}return null}function gr(e){if(e=e[ar]||e[sr]){var t=e.tag;if(t===5||t===6||t===13||t===31||t===26||t===27||t===3)return e}return null}function _r(e){var t=e.tag;if(t===5||t===26||t===27||t===6)return e.stateNode;throw Error(s(33))}function vr(e){var t=e[dr];return t||=e[dr]={hoistableStyles:new Map,hoistableScripts:new Map}}function yr(e){e[fr]=!0}function br(e){e[pr]=void 0}var xr=new Set,Sr={};function Cr(e,t){wr(e,t),wr(e+`Capture`,t)}function wr(e,t){for(Sr[e]=t,e=0;e<t.length;e++)xr.add(t[e])}var Tr=RegExp(`^[:A-Z_a-z\\\\u00C0-\\\\u00D6\\\\u00D8-\\\\u00F6\\\\u00F8-\\\\u02FF\\\\u0370-\\\\u037D\\\\u037F-\\\\u1FFF\\\\u200C-\\\\u200D\\\\u2070-\\\\u218F\\\\u2C00-\\\\u2FEF\\\\u3001-\\\\uD7FF\\\\uF900-\\\\uFDCF\\\\uFDF0-\\\\uFFFD][:A-Z_a-z\\\\u00C0-\\\\u00D6\\\\u00D8-\\\\u00F6\\\\u00F8-\\\\u02FF\\\\u0370-\\\\u037D\\\\u037F-\\\\u1FFF\\\\u200C-\\\\u200D\\\\u2070-\\\\u218F\\\\u2C00-\\\\u2FEF\\\\u3001-\\\\uD7FF\\\\uF900-\\\\uFDCF\\\\uFDF0-\\\\uFFFD\\\\-.0-9\\\\u00B7\\\\u0300-\\\\u036F\\\\u203F-\\\\u2040]*$`),Er={},ei={};function ti(e){return vt.call(ei,e)?!0:vt.call(Er,e)?!1:Tr.test(e)?ei[e]=!0:(Er[e]=!0,!1)}var O=!1;function ni(){var e=O;return O=!1,e}function ri(e,t,n){if(ti(t)){if(n===null)e.removeAttribute(t);else{switch(typeof n){case`undefined`:case`function`:case`symbol`:e.removeAttribute(t);return;case`boolean`:var r=t.toLowerCase().slice(0,5);if(r!==`data-`&&r!==`aria-`){e.removeAttribute(t);return}}e.setAttribute(t,n)}}}function ii(e,t,n){if(n===null)e.removeAttribute(t);else{switch(typeof n){case`undefined`:case`function`:case`symbol`:case`boolean`:e.removeAttribute(t);return}e.setAttribute(t,n)}}function ai(e,t,n,r){if(r===null)e.removeAttribute(n);else{switch(typeof r){case`undefined`:case`function`:case`symbol`:case`boolean`:e.removeAttribute(n);return}e.setAttributeNS(t,n,r)}}function oi(e){switch(typeof e){case`bigint`:case`boolean`:case`number`:case`string`:case`undefined`:case`object`:return e;default:return``}}function si(e){var t=e.type;return(e=e.nodeName)&&e.toLowerCase()===`input`&&(t===`checkbox`||t===`radio`)}function ci(e,t,n){var r=Object.getOwnPropertyDescriptor(e.constructor.prototype,t);if(!e.hasOwnProperty(t)&&r!==void 0&&typeof r.get==`function`&&typeof r.set==`function`){var i=r.get,a=r.set;return Object.defineProperty(e,t,{configurable:!0,get:function(){return i.call(this)},set:function(e){n=``+e,a.call(this,e)}}),Object.defineProperty(e,t,{enumerable:r.enumerable}),{getValue:function(){return n},setValue:function(e){n=``+e},stopTracking:function(){e._valueTracker=null,delete e[t]}}}}function li(e){if(!e._valueTracker){var t=si(e)?`checked`:`value`;e._valueTracker=ci(e,t,``+e[t])}}function ui(e){if(!e)return!1;var t=e._valueTracker;if(!t)return!0;var n=t.getValue(),r=``;return e&&(r=si(e)?e.checked?`true`:`false`:e.value),(e=r)!==n&&(t.setValue(e),!0)}var di=/[\\n"\\\\]/g;function fi(e){return e.replace(di,function(e){return`\\\\`+e.charCodeAt(0).toString(16)+` `})}function pi(e,t,n,r,i,a,o,s){e.name=``,o!=null&&typeof o!=`function`&&typeof o!=`symbol`&&typeof o!=`boolean`?e.type=o:e.removeAttribute(`type`),t==null?o!==`submit`&&o!==`reset`||e.removeAttribute(`value`):o===`number`?(t===0&&e.value===``||e.value!=t)&&(e.value=``+oi(t)):e.value!==``+oi(t)&&(e.value=``+oi(t)),t==null?n==null?r!=null&&e.removeAttribute(`value`):hi(e,oi(n)):o===`number`&&e.value==t?hi(e,oi(e.value)):hi(e,oi(t)),i==null&&a!=null&&(e.defaultChecked=!!a),i!=null&&(e.checked=i&&typeof i!=`function`&&typeof i!=`symbol`),s!=null&&typeof s!=`function`&&typeof s!=`symbol`&&typeof s!=`boolean`?e.name=``+oi(s):e.removeAttribute(`name`)}function mi(e,t,n,r,i,a,o,s){if(a!=null&&typeof a!=`function`&&typeof a!=`symbol`&&typeof a!=`boolean`&&(e.type=a),t!=null||n!=null){if(!(a!==`submit`&&a!==`reset`||t!=null)){li(e);return}n=n==null?``:``+oi(n),t=t==null?n:``+oi(t),s||t===e.value||(e.value=t),e.defaultValue=t}r??=i,r=typeof r!=`function`&&typeof r!=`symbol`&&!!r,e.checked=s?e.checked:!!r,e.defaultChecked=!!r,o!=null&&typeof o!=`function`&&typeof o!=`symbol`&&typeof o!=`boolean`&&(e.name=o),li(e)}function hi(e,t){e.defaultValue!==``+t&&(e.defaultValue=``+t)}function gi(e,t,n,r){if(e=e.options,t){t={};for(var i=0;i<n.length;i++)t[`$`+n[i]]=!0;for(n=0;n<e.length;n++)i=t.hasOwnProperty(`$`+e[n].value),e[n].selected!==i&&(e[n].selected=i),i&&r&&(e[n].defaultSelected=!0)}else{for(n=``+oi(n),t=null,i=0;i<e.length;i++){if(e[i].value===n){e[i].selected=!0,r&&(e[i].defaultSelected=!0);return}t!==null||e[i].disabled||(t=e[i])}t!==null&&(t.selected=!0)}}function _i(e,t,n){t!=null&&((t=``+oi(t))!==e.value&&(e.value=t),n==null)?e.defaultValue!==t&&(e.defaultValue=t):e.defaultValue=n==null?``:``+oi(n)}function vi(e,t,n,r){if(t==null){if(r!=null){if(n!=null)throw Error(s(92));if(Ee(r)){if(1<r.length)throw Error(s(93));r=r[0]}n=r}t=n??=``}n=oi(t),e.defaultValue=n,(r=e.textContent)===n&&r!==``&&r!==null&&(e.value=r),li(e)}function yi(e,t){if(t){var n=e.firstChild;if(n&&n===e.lastChild&&n.nodeType===3){n.nodeValue=t;return}}e.textContent=t}var bi=new Set(`animationIterationCount aspectRatio borderImageOutset borderImageSlice borderImageWidth boxFlex boxFlexGroup boxOrdinalGroup columnCount columns flex flexGrow flexPositive flexShrink flexNegative flexOrder gridArea gridRow gridRowEnd gridRowSpan gridRowStart gridColumn gridColumnEnd gridColumnSpan gridColumnStart fontWeight lineClamp lineHeight opacity order orphans scale tabSize widows zIndex zoom fillOpacity floodOpacity stopOpacity strokeDasharray strokeDashoffset strokeMiterlimit strokeOpacity strokeWidth MozAnimationIterationCount MozBoxFlex MozBoxFlexGroup MozLineClamp msAnimationIterationCount msFlex msZoom msFlexGrow msFlexNegative msFlexOrder msFlexPositive msFlexShrink msGridColumn msGridColumnSpan msGridRow msGridRowSpan WebkitAnimationIterationCount WebkitBoxFlex WebKitBoxFlexGroup WebkitBoxOrdinalGroup WebkitColumnCount WebkitColumns WebkitFlex WebkitFlexGrow WebkitFlexPositive WebkitFlexShrink WebkitLineClamp`.split(` `));function xi(e,t,n){var r=t.indexOf(`--`)===0;n==null||typeof n==`boolean`||n===``?r?e.setProperty(t,``):t===`float`?e.cssFloat=``:e[t]=``:r?e.setProperty(t,n):typeof n!=`number`||n===0||bi.has(t)?t===`float`?e.cssFloat=n:e[t]=(``+n).trim():e[t]=n+`px`}function Si(e,t,n){if(t!=null&&typeof t!=`object`)throw Error(s(62));if(e=e.style,n!=null){for(var r in n)!n.hasOwnProperty(r)||t!=null&&t.hasOwnProperty(r)||(r.indexOf(`--`)===0?e.setProperty(r,``):r===`float`?e.cssFloat=``:e[r]=``,O=!0);for(var i in t)r=t[i],t.hasOwnProperty(i)&&n[i]!==r&&(xi(e,i,r),O=!0)}else for(var a in t)t.hasOwnProperty(a)&&xi(e,a,t[a])}function Ci(e){if(e.indexOf(`-`)===-1)return!1;switch(e){case`annotation-xml`:case`color-profile`:case`font-face`:case`font-face-src`:case`font-face-uri`:case`font-face-format`:case`font-face-name`:case`missing-glyph`:return!1;default:return!0}}var wi=new Map([[`acceptCharset`,`accept-charset`],[`htmlFor`,`for`],[`httpEquiv`,`http-equiv`],[`crossOrigin`,`crossorigin`],[`accentHeight`,`accent-height`],[`alignmentBaseline`,`alignment-baseline`],[`arabicForm`,`arabic-form`],[`baselineShift`,`baseline-shift`],[`capHeight`,`cap-height`],[`clipPath`,`clip-path`],[`clipRule`,`clip-rule`],[`colorInterpolation`,`color-interpolation`],[`colorInterpolationFilters`,`color-interpolation-filters`],[`colorProfile`,`color-profile`],[`colorRendering`,`color-rendering`],[`dominantBaseline`,`dominant-baseline`],[`enableBackground`,`enable-background`],[`fillOpacity`,`fill-opacity`],[`fillRule`,`fill-rule`],[`floodColor`,`flood-color`],[`floodOpacity`,`flood-opacity`],[`fontFamily`,`font-family`],[`fontSize`,`font-size`],[`fontSizeAdjust`,`font-size-adjust`],[`fontStretch`,`font-stretch`],[`fontStyle`,`font-style`],[`fontVariant`,`font-variant`],[`fontWeight`,`font-weight`],[`glyphName`,`glyph-name`],[`glyphOrientationHorizontal`,`glyph-orientation-horizontal`],[`glyphOrientationVertical`,`glyph-orientation-vertical`],[`horizAdvX`,`horiz-adv-x`],[`horizOriginX`,`horiz-origin-x`],[`imageRendering`,`image-rendering`],[`letterSpacing`,`letter-spacing`],[`lightingColor`,`lighting-color`],[`markerEnd`,`marker-end`],[`markerMid`,`marker-mid`],[`markerStart`,`marker-start`],[`maskType`,`mask-type`],[`overlinePosition`,`overline-position`],[`overlineThickness`,`overline-thickness`],[`paintOrder`,`paint-order`],[`panose-1`,`panose-1`],[`pointerEvents`,`pointer-events`],[`renderingIntent`,`rendering-intent`],[`shapeRendering`,`shape-rendering`],[`stopColor`,`stop-color`],[`stopOpacity`,`stop-opacity`],[`strikethroughPosition`,`strikethrough-position`],[`strikethroughThickness`,`strikethrough-thickness`],[`strokeDasharray`,`stroke-dasharray`],[`strokeDashoffset`,`stroke-dashoffset`],[`strokeLinecap`,`stroke-linecap`],[`strokeLinejoin`,`stroke-linejoin`],[`strokeMiterlimit`,`stroke-miterlimit`],[`strokeOpacity`,`stroke-opacity`],[`strokeWidth`,`stroke-width`],[`textAnchor`,`text-anchor`],[`textDecoration`,`text-decoration`],[`textRendering`,`text-rendering`],[`transformOrigin`,`transform-origin`],[`underlinePosition`,`underline-position`],[`underlineThickness`,`underline-thickness`],[`unicodeBidi`,`unicode-bidi`],[`unicodeRange`,`unicode-range`],[`unitsPerEm`,`units-per-em`],[`vAlphabetic`,`v-alphabetic`],[`vHanging`,`v-hanging`],[`vIdeographic`,`v-ideographic`],[`vMathematical`,`v-mathematical`],[`vectorEffect`,`vector-effect`],[`vertAdvY`,`vert-adv-y`],[`vertOriginX`,`vert-origin-x`],[`vertOriginY`,`vert-origin-y`],[`wordSpacing`,`word-spacing`],[`writingMode`,`writing-mode`],[`xmlnsXlink`,`xmlns:xlink`],[`xHeight`,`x-height`]]),Ti=/^[\\u0000-\\u001F ]*j[\\r\\n\\t]*a[\\r\\n\\t]*v[\\r\\n\\t]*a[\\r\\n\\t]*s[\\r\\n\\t]*c[\\r\\n\\t]*r[\\r\\n\\t]*i[\\r\\n\\t]*p[\\r\\n\\t]*t[\\r\\n\\t]*:/i;function Ei(e){return Ti.test(``+e)?`javascript:throw new Error(\'React has blocked a javascript: URL as a security precaution.\')`:e}function ea(){}var ta=null;function na(e){return(e=e.target||e.srcElement||window).correspondingUseElement&&(e=e.correspondingUseElement),e.nodeType===3?e.parentNode:e}var ra=null,ia=null;function aa(e){var t=gr(e);if(t&&(e=t.stateNode)){var n=e[or]||null;switch(e=t.stateNode,t.type){case`input`:if(pi(e,n.value,n.defaultValue,n.defaultValue,n.checked,n.defaultChecked,n.type,n.name),t=n.name,n.type===`radio`&&t!=null){for(n=e;n.parentNode;)n=n.parentNode;for(n=n.querySelectorAll(`input[name="`+fi(``+t)+`"][type="radio"]`),t=0;t<n.length;t++){var r=n[t];if(r!==e&&r.form===e.form){var i=r[or]||null;if(!i)throw Error(s(90));pi(r,i.value,i.defaultValue,i.defaultValue,i.checked,i.defaultChecked,i.type,i.name)}}for(t=0;t<n.length;t++)(r=n[t]).form===e.form&&ui(r)}break;case`textarea`:_i(e,n.value,n.defaultValue);break;case`select`:(t=n.value)!=null&&gi(e,!!n.multiple,t,!1)}}}var oa=!1;function sa(e,t,n){if(oa)return e(t,n);oa=!0;try{return e(t)}finally{if(oa=!1,(ra!==null||ia!==null)&&(l4(),ra&&(t=ra,e=ia,ia=ra=null,aa(t),e)))for(t=0;t<e.length;t++)aa(e[t])}}function ca(e,t){var n=e.stateNode;if(n===null)return null;var r=n[or]||null;if(r===null)return null;switch(n=r[t],t){case`onClick`:case`onClickCapture`:case`onDoubleClick`:case`onDoubleClickCapture`:case`onMouseDown`:case`onMouseDownCapture`:case`onMouseMove`:case`onMouseMoveCapture`:case`onMouseUp`:case`onMouseUpCapture`:case`onMouseEnter`:(r=!r.disabled)||(e=e.type,r=e!==`button`&&e!==`input`&&e!==`select`&&e!==`textarea`),e=!r;break;default:e=!1}if(e)return null;if(n&&typeof n!=`function`)throw Error(s(231,t,typeof n));return n}var la=typeof window<`u`&&window.document!==void 0&&window.document.createElement!==void 0,ua=!1;if(la)try{var da={};Object.defineProperty(da,"passive",{get:function(){ua=!0}}),window.addEventListener(`test`,da,da),window.removeEventListener(`test`,da,da)}catch{ua=!1}var fa=null,pa=null,ma=null;function ha(){if(ma)return ma;var e,t=pa,n=t.length,r,i=`value`in fa?fa.value:fa.textContent,a=i.length;for(e=0;e<n&&t[e]===i[e];e++);var o=n-e;for(r=1;r<=o&&t[n-r]===i[a-r];r++);return ma=i.slice(e,1<r?1-r:void 0)}function ga(e){var t=e.keyCode;return`charCode`in e?(e=e.charCode)===0&&t===13&&(e=13):e=t,e===10&&(e=13),32<=e||e===13?e:0}function _a(){return!0}function va(){return!1}function ya(e){function t(t,n,r,i,a){for(var o in this._reactName=t,this._targetInst=r,this.type=n,this.nativeEvent=i,this.target=a,this.currentTarget=null,e)e.hasOwnProperty(o)&&(t=e[o],this[o]=t?t(i):i[o]);return this.isDefaultPrevented=(i.defaultPrevented==null?!1===i.returnValue:i.defaultPrevented)?_a:va,this.isPropagationStopped=va,this}return S(t.prototype,{preventDefault:function(){this.defaultPrevented=!0;var e=this.nativeEvent;e&&(e.preventDefault?e.preventDefault():typeof e.returnValue!=`unknown`&&(e.returnValue=!1),this.isDefaultPrevented=_a)},stopPropagation:function(){var e=this.nativeEvent;e&&(e.stopPropagation?e.stopPropagation():typeof e.cancelBubble!=`unknown`&&(e.cancelBubble=!0),this.isPropagationStopped=_a)},persist:function(){},isPersistent:_a}),t}var ba={eventPhase:0,bubbles:0,cancelable:0,timeStamp:function(e){return e.timeStamp||Date.now()},defaultPrevented:0,isTrusted:0},xa=ya(ba),Sa=S({},ba,{view:0,detail:0}),Ca=ya(Sa),wa,Ta,Ea,eo=S({},Sa,{screenX:0,screenY:0,clientX:0,clientY:0,pageX:0,pageY:0,ctrlKey:0,shiftKey:0,altKey:0,metaKey:0,getModifierState:fo,button:0,buttons:0,relatedTarget:function(e){return e.relatedTarget===void 0?e.fromElement===e.srcElement?e.toElement:e.fromElement:e.relatedTarget},movementX:function(e){return`movementX`in e?e.movementX:(e!==Ea&&(Ea&&e.type===`mousemove`?(wa=e.screenX-Ea.screenX,Ta=e.screenY-Ea.screenY):Ta=wa=0,Ea=e),wa)},movementY:function(e){return`movementY`in e?e.movementY:Ta}}),to=ya(eo),no=ya(S({},eo,{dataTransfer:0})),ro=ya(S({},Sa,{relatedTarget:0})),io=ya(S({},ba,{animationName:0,elapsedTime:0,pseudoElement:0})),ao=ya(S({},ba,{clipboardData:function(e){return`clipboardData`in e?e.clipboardData:window.clipboardData}})),oo=ya(S({},ba,{data:0})),so={Esc:`Escape`,Spacebar:` `,Left:`ArrowLeft`,Up:`ArrowUp`,Right:`ArrowRight`,Down:`ArrowDown`,Del:`Delete`,Win:`OS`,Menu:`ContextMenu`,Apps:`ContextMenu`,Scroll:`ScrollLock`,MozPrintableKey:`Unidentified`},co={8:`Backspace`,9:`Tab`,12:`Clear`,13:`Enter`,16:`Shift`,17:`Control`,18:`Alt`,19:`Pause`,20:`CapsLock`,27:`Escape`,32:` `,33:`PageUp`,34:`PageDown`,35:`End`,36:`Home`,37:`ArrowLeft`,38:`ArrowUp`,39:`ArrowRight`,40:`ArrowDown`,45:`Insert`,46:`Delete`,112:`F1`,113:`F2`,114:`F3`,115:`F4`,116:`F5`,117:`F6`,118:`F7`,119:`F8`,120:`F9`,121:`F10`,122:`F11`,123:`F12`,144:`NumLock`,145:`ScrollLock`,224:`Meta`},lo={Alt:`altKey`,Control:`ctrlKey`,Meta:`metaKey`,Shift:`shiftKey`};function uo(e){var t=this.nativeEvent;return t.getModifierState?t.getModifierState(e):(e=lo[e])?!!t[e]:!1}function fo(){return uo}var po=ya(S({},Sa,{key:function(e){if(e.key){var t=so[e.key]||e.key;if(t!==`Unidentified`)return t}return e.type===`keypress`?(e=ga(e))===13?`Enter`:String.fromCharCode(e):e.type===`keydown`||e.type===`keyup`?co[e.keyCode]||`Unidentified`:``},code:0,location:0,ctrlKey:0,shiftKey:0,altKey:0,metaKey:0,repeat:0,locale:0,getModifierState:fo,charCode:function(e){return e.type===`keypress`?ga(e):0},keyCode:function(e){return e.type===`keydown`||e.type===`keyup`?e.keyCode:0},which:function(e){return e.type===`keypress`?ga(e):e.type===`keydown`||e.type===`keyup`?e.keyCode:0}})),mo=ya(S({},eo,{pointerId:0,width:0,height:0,pressure:0,tangentialPressure:0,tiltX:0,tiltY:0,twist:0,pointerType:0,isPrimary:0})),ho=ya(S({},ba,{submitter:0})),go=ya(S({},Sa,{touches:0,targetTouches:0,changedTouches:0,altKey:0,metaKey:0,ctrlKey:0,shiftKey:0,getModifierState:fo})),_o=ya(S({},ba,{propertyName:0,elapsedTime:0,pseudoElement:0})),vo=ya(S({},eo,{deltaX:function(e){return`deltaX`in e?e.deltaX:`wheelDeltaX`in e?-e.wheelDeltaX:0},deltaY:function(e){return`deltaY`in e?e.deltaY:`wheelDeltaY`in e?-e.wheelDeltaY:`wheelDelta`in e?-e.wheelDelta:0},deltaZ:0,deltaMode:0})),yo=ya(S({},ba,{newState:0,oldState:0,source:0})),bo=[9,13,27,32],xo=la&&`CompositionEvent`in window,So=null;la&&`documentMode`in document&&(So=document.documentMode);var Co=la&&`TextEvent`in window&&!So,wo=la&&(!xo||So&&8<So&&11>=So),To=` `,Eo=!1;function es(e,t){switch(e){case`keyup`:return bo.indexOf(t.keyCode)!==-1;case`keydown`:return t.keyCode!==229;case`keypress`:case`mousedown`:case`focusout`:return!0;default:return!1}}function ts(e){return typeof(e=e.detail)==`object`&&`data`in e?e.data:null}var ns=!1;function rs(e,t){switch(e){case`compositionend`:return ts(t);case`keypress`:return t.which===32?(Eo=!0,To):null;case`textInput`:return(e=t.data)===To&&Eo?null:e;default:return null}}function is(e,t){if(ns)return e===`compositionend`||!xo&&es(e,t)?(e=ha(),ma=pa=fa=null,ns=!1,e):null;switch(e){case`paste`:return null;case`keypress`:if(!(t.ctrlKey||t.altKey||t.metaKey)||t.ctrlKey&&t.altKey){if(t.char&&1<t.char.length)return t.char;if(t.which)return String.fromCharCode(t.which)}return null;case`compositionend`:return wo&&t.locale!==`ko`?null:t.data;default:return null}}var as={color:!0,date:!0,datetime:!0,"datetime-local":!0,email:!0,month:!0,number:!0,password:!0,range:!0,search:!0,tel:!0,text:!0,time:!0,url:!0,week:!0};function os(e){var t=e&&e.nodeName&&e.nodeName.toLowerCase();return t===`input`?!!as[e.type]:t===`textarea`}function ss(e,t,n,r){ra?ia?ia.push(r):ia=[r]:ra=r,t=h6(t,`onChange`),0<t.length&&(n=new xa(`onChange`,`change`,null,n,r),e.push({event:n,listeners:t}))}var cs=null,ls=null;function us(e){c6(e,0)}function ds(e){if(ui(_r(e)))return e}function fs(e,t){if(e===`change`)return t}var ps=!1;if(la){var ms;if(la){var hs=`oninput`in document;if(!hs){var gs=document.createElement(`div`);gs.setAttribute(`oninput`,`return;`),hs=typeof gs.oninput==`function`}ms=hs}else ms=!1;ps=ms&&(!document.documentMode||9<document.documentMode)}function _s(){cs&&(cs.detachEvent(`onpropertychange`,vs),ls=cs=null)}function vs(e){if(e.propertyName===`value`&&ds(ls)){var t=[];ss(t,ls,e,na(e)),sa(us,t)}}function ys(e,t,n){e===`focusin`?(_s(),cs=t,ls=n,cs.attachEvent(`onpropertychange`,vs)):e===`focusout`&&_s()}function bs(e){if(e===`selectionchange`||e===`keyup`||e===`keydown`)return ds(ls)}function xs(e,t){if(e===`click`)return ds(t)}function Ss(e,t){if(e===`input`||e===`change`)return ds(t)}var Cs=typeof Object.is==`function`?Object.is:function(e,t){return e===t&&(e!==0||1/e==1/t)||e!==e&&t!==t};function ws(e,t){if(Cs(e,t))return!0;if(typeof e!=`object`||!e||typeof t!=`object`||!t)return!1;var n=Object.keys(e),r=Object.keys(t);if(n.length!==r.length)return!1;for(r=0;r<n.length;r++){var i=n[r];if(!vt.call(t,i)||!Cs(e[i],t[i]))return!1}return!0}function Ts(e){if((e||=typeof document<`u`?document:void 0)===void 0)return null;try{return e.activeElement||e.body}catch{return e.body}}function Es(e){for(;e&&e.firstChild;)e=e.firstChild;return e}function ec(e,t){var n=Es(e);e=0;for(var r;n;){if(n.nodeType===3){if(r=e+n.textContent.length,e<=t&&r>=t)return{node:n,offset:t-e};e=r}e:{for(;n;){if(n.nextSibling){n=n.nextSibling;break e}n=n.parentNode}n=void 0}n=Es(n)}}function tc(e,t){return e&&t?e===t?!0:e&&e.nodeType===3?!1:t&&t.nodeType===3?tc(e,t.parentNode):`contains`in e?e.contains(t):e.compareDocumentPosition?!!(e.compareDocumentPosition(t)&16):!1:!1}function nc(e){e=e!=null&&e.ownerDocument!=null&&e.ownerDocument.defaultView!=null?e.ownerDocument.defaultView:window;for(var t=Ts(e.document);t instanceof e.HTMLIFrameElement;){try{var n=typeof t.contentWindow.location.href==`string`}catch{n=!1}if(n)e=t.contentWindow;else break;t=Ts(e.document)}return t}function rc(e){var t=e&&e.nodeName&&e.nodeName.toLowerCase();return t&&(t===`input`&&(e.type===`text`||e.type===`search`||e.type===`tel`||e.type===`url`||e.type===`password`)||t===`textarea`||e.contentEditable===`true`)}var ic=la&&`documentMode`in document&&11>=document.documentMode,ac=null,oc=null,sc=null,cc=!1;function lc(e,t,n){var r=n.window===n?n.document:n.nodeType===9?n:n.ownerDocument;cc||ac==null||ac!==Ts(r)||(r=ac,`selectionStart`in r&&rc(r)?r={start:r.selectionStart,end:r.selectionEnd}:(r=(r.ownerDocument&&r.ownerDocument.defaultView||window).getSelection(),r={anchorNode:r.anchorNode,anchorOffset:r.anchorOffset,focusNode:r.focusNode,focusOffset:r.focusOffset}),sc&&ws(sc,r)||(sc=r,r=h6(oc,`onSelect`),0<r.length&&(t=new xa(`onSelect`,`select`,null,t,n),e.push({event:t,listeners:r}),t.target=ac)))}function uc(e,t){var n={};return n[e.toLowerCase()]=t.toLowerCase(),n[`Webkit`+e]=`webkit`+t,n[`Moz`+e]=`moz`+t,n}var dc={animationend:uc(`Animation`,`AnimationEnd`),animationiteration:uc(`Animation`,`AnimationIteration`),animationstart:uc(`Animation`,`AnimationStart`),transitionrun:uc(`Transition`,`TransitionRun`),transitionstart:uc(`Transition`,`TransitionStart`),transitioncancel:uc(`Transition`,`TransitionCancel`),transitionend:uc(`Transition`,`TransitionEnd`)},fc={},pc={};la&&(pc=document.createElement(`div`).style,`AnimationEvent`in window||(delete dc.animationend.animation,delete dc.animationiteration.animation,delete dc.animationstart.animation),`TransitionEvent`in window||delete dc.transitionend.transition);function mc(e){if(fc[e])return fc[e];if(!dc[e])return e;var t=dc[e],n;for(n in t)if(t.hasOwnProperty(n)&&n in pc)return fc[e]=t[n];return e}var hc=mc(`animationend`),gc=mc(`animationiteration`),_c=mc(`animationstart`),vc=mc(`transitionrun`),yc=mc(`transitionstart`),bc=mc(`transitioncancel`),xc=mc(`transitionend`),Sc=new Map,Cc=`abort auxClick beforeToggle cancel canPlay canPlayThrough click close contextMenu copy cut drag dragEnd dragEnter dragExit dragLeave dragOver dragStart drop durationChange emptied encrypted ended error fullscreenChange fullscreenError gotPointerCapture input invalid keyDown keyPress keyUp load loadedData loadedMetadata loadStart lostPointerCapture mouseDown mouseMove mouseOut mouseOver mouseUp paste pause play playing pointerCancel pointerDown pointerMove pointerOut pointerOver pointerUp progress rateChange reset resize seeked seeking stalled submit suspend timeUpdate touchCancel touchEnd touchStart volumeChange scroll toggle touchMove waiting wheel`.split(` `);Cc.push(`scrollEnd`);function wc(e,t){Sc.set(e,t),Cr(t,[e])}var Tc=0;function Ec(e,t){if(e.name!=null&&e.name!==`auto`)return e.name;if(t.autoName!==null)return t.autoName;e=_2.identifierPrefix;var n=Tc++;return e=`_`+e+`t_`+n.toString(32)+`_`,t.autoName=e}function el(e){if(e==null||typeof e==`string`)return e;var t=null,n=T2;if(n!==null)for(var r=0;r<n.length;r++){var i=e[n[r]];if(i!=null){if(i===`none`)return`none`;t=t==null?i:t+(` `+i)}}return t??e.default}function tl(e,t){return e=el(e),(t=el(t))==null?e===`auto`?null:e:t===`auto`?null:t}var nl=typeof reportError==`function`?reportError:function(e){if(typeof window==`object`&&typeof window.ErrorEvent==`function`){var t=new window.ErrorEvent(`error`,{bubbles:!0,cancelable:!0,message:typeof e==`object`&&e&&typeof e.message==`string`?String(e.message):String(e),error:e});if(!window.dispatchEvent(t))return}else if(typeof process==`object`&&typeof process.emit==`function`){process.emit(`uncaughtException`,e);return}console.error(e)},rl=[],il=0,al=0;function ol(){for(var e=il,t=al=il=0;t<e;){var n=rl[t];rl[t++]=null;var r=rl[t];rl[t++]=null;var i=rl[t];rl[t++]=null;var a=rl[t];if(rl[t++]=null,r!==null&&i!==null){var o=r.pending;o===null?i.next=i:(i.next=o.next,o.next=i),r.pending=i}a!==0&&ul(n,i,a)}}function sl(e,t,n,r){rl[il++]=e,rl[il++]=t,rl[il++]=n,rl[il++]=r,al|=r,e.lanes|=r,(e=e.alternate)!==null&&(e.lanes|=r)}function cl(e,t,n,r){return sl(e,t,n,r),dl(e)}function ll(e,t){return sl(e,null,null,t),dl(e)}function ul(e,t,n){e.lanes|=n;var r=e.alternate;r!==null&&(r.lanes|=n);for(var i=!1,a=e.return;a!==null;)a.childLanes|=n,(r=a.alternate)!==null&&(r.childLanes|=n),a.tag===22&&((e=a.stateNode)===null||e._visibility&1||(i=!0)),e=a,a=a.return;return e.tag===3?(a=e.stateNode,i&&t!==null&&(i=31-ln(n),e=a.hiddenUpdates,(r=e[i])===null?e[i]=[t]:r.push(t),t.lane=n|536870912),a):null}function dl(e){if(50<E2)throw E2=0,e4=null,Error(s(185));for(var t=e.return;t!==null;)e=t,t=e.return;return e.tag===3?e.stateNode:null}var fl={};function pl(e,t,n,r){this.tag=e,this.key=n,this.sibling=this.child=this.return=this.stateNode=this.type=this.elementType=null,this.index=0,this.refCleanup=this.ref=null,this.pendingProps=t,this.dependencies=this.memoizedState=this.updateQueue=this.memoizedProps=null,this.mode=r,this.subtreeFlags=this.flags=0,this.deletions=null,this.childLanes=this.lanes=0,this.alternate=null}function ml(e,t,n,r){return new pl(e,t,n,r)}function hl(e){return!(!(e=e.prototype)||!e.isReactComponent)}function gl(e,t){var n=e.alternate;return n===null?(n=ml(e.tag,t,e.key,e.mode),n.elementType=e.elementType,n.type=e.type,n.stateNode=e.stateNode,n.alternate=e,e.alternate=n):(n.pendingProps=t,n.type=e.type,n.flags=0,n.subtreeFlags=0,n.deletions=null),n.flags=e.flags&0x47f00000,n.childLanes=e.childLanes,n.lanes=e.lanes,n.child=e.child,n.memoizedProps=e.memoizedProps,n.memoizedState=e.memoizedState,n.updateQueue=e.updateQueue,t=e.dependencies,n.dependencies=t===null?null:{lanes:t.lanes,firstContext:t.firstContext},n.sibling=e.sibling,n.index=e.index,n.ref=e.ref,n.refCleanup=e.refCleanup,n}function _l(e,t){e.flags&=0x47f00002;var n=e.alternate;return n===null?(e.childLanes=0,e.lanes=t,e.child=null,e.subtreeFlags=0,e.memoizedProps=null,e.memoizedState=null,e.updateQueue=null,e.dependencies=null,e.stateNode=null):(e.childLanes=n.childLanes,e.lanes=n.lanes,e.child=n.child,e.subtreeFlags=0,e.deletions=null,e.memoizedProps=n.memoizedProps,e.memoizedState=n.memoizedState,e.updateQueue=n.updateQueue,e.type=n.type,t=n.dependencies,e.dependencies=t===null?null:{lanes:t.lanes,firstContext:t.firstContext}),e}function vl(e,t,n,r,i,a){var o=0;if(typeof(r=e)==`function`)hl(r)&&(o=1);else if(typeof r==`string`)o=r5(e,n,rt.current)?26:e===`html`||e===`head`||e===`body`?27:5;else e:switch(r){case _e:return e=ml(31,n,t,i),e.elementType=_e,e.lanes=a,e;case se:return yl(n.children,i,a,t);case ce:o=8,i|=24;break;case le:return e=ml(12,n,t,i|2),e.elementType=le,e.lanes=a,e;case pe:return e=ml(13,n,t,i),e.elementType=pe,e.lanes=a,e;case me:return e=ml(19,n,t,i),e.elementType=me,e.lanes=a,e;case ve:case be:return e=i|32,e=ml(30,n,t,e),e.elementType=be,e.lanes=a,e.stateNode={autoName:null,paired:null,clones:null,ref:null},e;default:if(typeof r==`object`&&r)switch(r.$$typeof){case de:o=10;break e;case ue:o=9;break e;case fe:o=11;break e;case he:o=14;break e;case ge:o=16,r=null;break e}o=29,n=Error(s(130,e===null?`null`:typeof e,``)),r=null}return t=ml(o,n,t,i),t.elementType=e,t.type=r,t.lanes=a,t}function yl(e,t,n,r){return e=ml(7,e,r,t),e.lanes=n,e}function bl(e,t,n){return e=ml(6,e,null,t),e.lanes=n,e}function xl(e){var t=ml(18,null,null,0);return t.stateNode=e,t}function Sl(e,t,n){return t=ml(4,e.children===null?[]:e.children,e.key,t),t.lanes=n,t.stateNode={containerInfo:e.containerInfo,pendingChildren:null,implementation:e.implementation},t}var Cl=new WeakMap;function wl(e,t){if(typeof e==`object`&&e){var n=Cl.get(e);return n===void 0?(t={value:e,source:t,stack:_t(t)},Cl.set(e,t),t):n}return{value:e,source:t,stack:_t(t)}}var Tl=[],El=0,eu=null,tu=0,nu=[],ru=0,iu=null,au=1,ou=``;function su(e,t){Tl[El++]=tu,Tl[El++]=eu,eu=e,tu=t}function cu(e,t,n){nu[ru++]=au,nu[ru++]=ou,nu[ru++]=iu,iu=e;var r=au;e=ou;var i=32-ln(r)-1;r&=~(1<<i),n+=1;var a=32-ln(t)+i;if(30<a){var o=i-i%5;a=(r&(1<<o)-1).toString(32),r>>=o,i-=o,au=1<<32-ln(t)+i|n<<i|r,ou=a+e}else au=1<<a|n<<i|r,ou=e}function lu(e){e.return!==null&&(su(e,1),cu(e,1,0))}function uu(e){for(;e===eu;)eu=Tl[--El],Tl[El]=null,tu=Tl[--El],Tl[El]=null;for(;e===iu;)iu=nu[--ru],nu[ru]=null,ou=nu[--ru],nu[ru]=null,au=nu[--ru],nu[ru]=null}function du(e,t){nu[ru++]=au,nu[ru++]=ou,nu[ru++]=iu,au=t.id,ou=t.overflow,iu=e}var fu=null,k=null,A=!1,pu=null,mu=!1,hu=Error(s(519));function gu(e){throw Su(wl(Error(s(418,1<arguments.length&&arguments[1]!==void 0&&arguments[1]?`text`:`HTML`,``)),e)),hu}function _u(e){var t=e.stateNode,n=e.type,r=e.memoizedProps;switch(t[ar]=e,t[or]=r,n){case`dialog`:Q(`cancel`,t),Q(`close`,t);break;case`iframe`:case`object`:case`embed`:Q(`load`,t);break;case`video`:case`audio`:for(n=0;n<o6.length;n++)Q(o6[n],t);break;case`source`:Q(`error`,t);break;case`img`:case`image`:case`link`:Q(`error`,t),Q(`load`,t);break;case`details`:Q(`toggle`,t);break;case`input`:Q(`invalid`,t),mi(t,r.value,r.defaultValue,r.checked,r.defaultChecked,r.type,r.name,!0);break;case`select`:Q(`invalid`,t);break;case`textarea`:Q(`invalid`,t),vi(t,r.value,r.defaultValue,r.children)}typeof(n=r.children)!=`string`&&typeof n!=`number`&&typeof n!=`bigint`||t.textContent===``+n||!0===r.suppressHydrationWarning||x6(t.textContent,n)?(r.popover!=null&&(Q(`beforetoggle`,t),Q(`toggle`,t)),r.onScroll!=null&&Q(`scroll`,t),r.onScrollEnd!=null&&Q(`scrollend`,t),r.onClick!=null&&(t.onclick=ea),t=!0):t=!1,t||gu(e,!0)}function vu(e){for(fu=e.return;fu;)switch(fu.tag){case 5:case 31:case 13:mu=!1;return;case 27:case 3:mu=!0;return;default:fu=fu.return}}function yu(e){if(e!==fu)return!1;if(!A)return vu(e),A=!0,!1;var t=e.tag,n;if((n=t!==3&&t!==27)&&((n=t===5)&&(n=e.type,n=n===`form`||n===`button`||sb(e.type,e.memoizedProps)),n=!n),n&&k&&gu(e),vu(e),t===13){if(e=e.memoizedState,!(e=e===null?null:e.dehydrated))throw Error(s(317));k=ix(e)}else if(t===31){if(e=e.memoizedState,!(e=e===null?null:e.dehydrated))throw Error(s(317));k=ix(e)}else t===27?(t=k,hb(e.type)?(e=rx,rx=null,k=e):k=t):k=fu?nx(e.stateNode.nextSibling):null;return!0}function bu(){k=fu=null,A=!1}function xu(){var e=pu;return e!==null&&(u2===null?u2=e:u2.push.apply(u2,e),pu=null),e}function Su(e){pu===null?pu=[e]:pu.push(e)}var Cu=nt(null),wu=null,Tu=null;function Eu(e,t,n){D(Cu,t._currentValue),t._currentValue=n}function ed(e){e._currentValue=Cu.current,E(Cu)}function td(e,t,n){for(;e!==null;){var r=e.alternate;if((e.childLanes&t)===t?r!==null&&(r.childLanes&t)!==t&&(r.childLanes|=t):(e.childLanes|=t,r!==null&&(r.childLanes|=t)),e===n)break;e=e.return}}function nd(e,t,n,r){var i=e.child;for(i!==null&&(i.return=e);i!==null;){var a=i.dependencies;if(a!==null){var o=i.child;a=a.firstContext;e:for(;a!==null;){var c=a;a=i;for(var l=0;l<t.length;l++)if(c.context===t[l]){a.lanes|=n,(c=a.alternate)!==null&&(c.lanes|=n),td(a.return,n,e),r||(o=null);break e}a=c.next}}else if(i.tag===18){if((o=i.return)===null)throw Error(s(341));o.lanes|=n,(a=o.alternate)!==null&&(a.lanes|=n),td(o,n,e),o=null}else i.tag===13&&i.memoizedState!==null&&i.memoizedState.dehydrated===null?(i.lanes|=n,(o=i.alternate)!==null&&(o.lanes|=n),td(i.return,n,e),o=i.child,o=o===null?null:o.sibling):o=i.child;if(o!==null)o.return=i;else for(o=i;o!==null;){if(o===e){o=null;break}if((i=o.sibling)!==null){i.return=o.return,o=i;break}o=o.return}i=o}}function rd(e,t,n,r){e=null;for(var i=t,a=!1;i!==null;){if(!a){if(i.flags&524288)a=!0;else if(i.flags&262144)break}if(i.tag===10){var o=i.alternate;if(o===null)throw Error(s(387));if((o=o.memoizedProps)!==null){var c=i.type;Cs(i.pendingProps.value,o.value)||(e===null?e=[c]:e.push(c))}}else if(i===ot.current){if((o=i.alternate)===null)throw Error(s(387));o.memoizedState.memoizedState!==i.memoizedState.memoizedState&&(e===null?e=[_5]:e.push(_5))}i=i.return}return e!==null&&nd(t,e,n,r),t.flags|=262144,e!==null}function id(e){for(e=e.firstContext;e!==null;){if(!Cs(e.context._currentValue,e.memoizedValue))return!0;e=e.next}return!1}function ad(e){wu=e,Tu=null,(e=e.dependencies)!==null&&(e.firstContext=null)}function od(e){return cd(wu,e)}function sd(e,t){return wu===null&&ad(e),cd(e,t)}function cd(e,t){var n=t._currentValue;if(t={context:t,memoizedValue:n,next:null},Tu===null){if(e===null)throw Error(s(308));Tu=t,e.dependencies={lanes:0,firstContext:t},e.flags|=524288}else Tu=Tu.next=t;return n}var ld=typeof AbortController<`u`?AbortController:function(){var e=[],t=this.signal={aborted:!1,addEventListener:function(t,n){e.push(n)}};this.abort=function(){t.aborted=!0,e.forEach(function(e){return e()})}},ud=t.unstable_scheduleCallback,dd=t.unstable_NormalPriority,j={$$typeof:de,Consumer:null,Provider:null,_currentValue:null,_currentValue2:null,_threadCount:0};function fd(){return{controller:new ld,data:new Map,refCount:0}}function pd(e){e.refCount--,e.refCount===0&&ud(dd,function(){e.controller.abort()})}function md(e,t){if(e.pendingLanes&4194048){var n=e.transitionTypes;for(n===null&&(n=e.transitionTypes=[]),e=0;e<t.length;e++){var r=t[e];n.indexOf(r)===-1&&n.push(r)}}}var hd=null,gd=null,_d=0,vd=0,yd=null;function bd(e,t){if(gd===null){var n=gd=[];_d=0,vd=t6(),yd={status:`pending`,value:void 0,then:function(e){n.push(e)}}}return _d++,t.then(xd,xd),t}function xd(){if(--_d===0&&(hd=null,gd!==null)){yd!==null&&(yd.status=`fulfilled`);var e=gd;gd=null,vd=0,yd=null;for(var t=0;t<e.length;t++)(0,e[t])()}}function Sd(e,t){var n=[],r={status:`pending`,value:null,reason:null,then:function(e){n.push(e)}};return e.then(function(){r.status=`fulfilled`,r.value=t;for(var e=0;e<n.length;e++)(0,n[e])(t)},function(e){for(r.status=`rejected`,r.reason=e,e=0;e<n.length;e++)(0,n[e])(void 0)}),r}var Cd=C.S;C.S=function(e,t){if(p2=Ct(),typeof t==`object`&&t&&typeof t.then==`function`&&bd(e,t),hd!==null)for(var n=h3;n!==null;)md(n,hd),n=n.next;if((n=e.types)!==null){for(var r=h3;r!==null;)md(r,n),r=r.next;if(vd!==0){(r=hd)===null&&(r=hd=[]);for(var i=0;i<n.length;i++){var a=n[i];r.indexOf(a)===-1&&r.push(a)}}}Cd!==null&&Cd(e,t)};var wd=nt(null);function Td(){var e=wd.current;return e===null?G.pooledCache:e}function Ed(e,t){t===null?D(wd,wd.current):D(wd,t.pool)}function ef(){var e=Td();return e===null?null:{parent:j._currentValue,pool:e}}var tf=Error(s(460)),nf=Error(s(474)),rf=Error(s(542)),af={then:function(){}};function of(e){return(e=e.status)===`fulfilled`||e===`rejected`}function sf(e,t,n){switch((n=e[n])===void 0?e.push(t):n!==t&&(t.then(ea,ea),t=n),t.status){case`fulfilled`:return t.value;case`rejected`:throw e=t.reason,df(e),e===void 0&&!(`reason`in t)?Error(s(600)):e;default:if(typeof t.status==`string`)t.then(ea,ea);else{if((e=G)!==null&&100<e.shellSuspendCounter)throw Error(s(482));e=t,e.status=`pending`,e.then(function(e){if(t.status===`pending`){var n=t;n.status=`fulfilled`,n.value=e}},function(e){if(t.status===`pending`){var n=t;n.status=`rejected`,n.reason=e}})}switch(t.status){case`fulfilled`:return t.value;case`rejected`:throw e=t.reason,df(e),e}throw lf=t,tf}}function cf(e){try{return(0,e._init)(e._payload)}catch(e){throw typeof e==`object`&&e&&typeof e.then==`function`?(lf=e,tf):e}}var lf=null;function uf(){if(lf===null)throw Error(s(459));var e=lf;return lf=null,e}function df(e){if(e===tf||e===rf)throw Error(s(483))}var ff=null,pf=0;function mf(e){var t=pf;return pf+=1,ff===null&&(ff=[]),sf(ff,e,t)}function hf(e,t){t=t.props.ref,e.ref=t===void 0?null:t}function gf(e,t){throw t.$$typeof===ie?Error(s(525)):(e=Object.prototype.toString.call(t),Error(s(31,e===`[object Object]`?`object with keys {`+Object.keys(t).join(`, `)+`}`:e)))}function _f(e){function t(t,n){if(e){var r=t.deletions;r===null?(t.deletions=[n],t.flags|=16):r.push(n)}}function n(n,r){if(!e)return null;for(;r!==null;)t(n,r),r=r.sibling;return null}function r(e){for(var t=new Map;e!==null;)e.key===null?t.set(e.index,e):t.set(e.key,e),e=e.sibling;return t}function i(e,t){return e=gl(e,t),e.index=0,e.sibling=null,e}function a(t,n,r){return t.index=r,e?(r=t.alternate)===null?(t.flags|=0x8000002,n):(r=r.index)<n?(t.flags|=2,n):r:(t.flags|=1048576,n)}function o(t){return e&&t.alternate===null&&(t.flags|=0x8000002),t}function c(e,t,n,r){return t===null||t.tag!==6?(t=bl(n,e.mode,r),t.return=e,t):(t=i(t,n),t.return=e,t)}function l(e,t,n,r){var a=n.type;return a===se?(e=d(e,t,n.props.children,r,n.key),hf(e,n),e):t!==null&&(t.elementType===a||typeof a==`object`&&a&&a.$$typeof===ge&&cf(a)===t.type)?(t=i(t,n.props),hf(t,n),t.return=e,t):(t=vl(n.type,n.key,n.props,null,e.mode,r),hf(t,n),t.return=e,t)}function u(e,t,n,r){return t===null||t.tag!==4||t.stateNode.containerInfo!==n.containerInfo||t.stateNode.implementation!==n.implementation?(t=Sl(n,e.mode,r),t.return=e,t):(t=i(t,n.children||[]),t.return=e,t)}function d(e,t,n,r,a){return t===null||t.tag!==7?(t=yl(n,e.mode,r,a),t.return=e,t):(t=i(t,n),t.return=e,t)}function f(e,t,n){if(typeof t==`string`&&t!==``||typeof t==`number`||typeof t==`bigint`)return t=bl(``+t,e.mode,n),t.return=e,t;if(typeof t==`object`&&t){switch(t.$$typeof){case ae:return n=vl(t.type,t.key,t.props,null,e.mode,n),hf(n,t),n.return=e,n;case oe:return t=Sl(t,e.mode,n),t.return=e,t;case ge:return t=cf(t),f(e,t,n)}if(Ee(t)||Ce(t))return t=yl(t,e.mode,n,null),t.return=e,t;if(typeof t.then==`function`)return f(e,mf(t),n);if(t.$$typeof===de)return f(e,sd(e,t),n);gf(e,t)}return null}function p(e,t,n,r){var i=t===null?null:t.key;if(typeof n==`string`&&n!==``||typeof n==`number`||typeof n==`bigint`)return i===null?c(e,t,``+n,r):null;if(typeof n==`object`&&n){switch(n.$$typeof){case ae:return n.key===i?l(e,t,n,r):null;case oe:return n.key===i?u(e,t,n,r):null;case ge:return n=cf(n),p(e,t,n,r)}if(Ee(n)||Ce(n))return i===null?d(e,t,n,r,null):null;if(typeof n.then==`function`)return p(e,t,mf(n),r);if(n.$$typeof===de)return p(e,t,sd(e,n),r);gf(e,n)}return null}function m(e,t,n,r,i){if(typeof r==`string`&&r!==``||typeof r==`number`||typeof r==`bigint`)return e=e.get(n)||null,c(t,e,``+r,i);if(typeof r==`object`&&r){switch(r.$$typeof){case ae:return e=e.get(r.key===null?n:r.key)||null,l(t,e,r,i);case oe:return e=e.get(r.key===null?n:r.key)||null,u(t,e,r,i);case ge:return r=cf(r),m(e,t,n,r,i)}if(Ee(r)||Ce(r))return e=e.get(n)||null,d(t,e,r,i,null);if(typeof r.then==`function`)return m(e,t,n,mf(r),i);if(r.$$typeof===de)return m(e,t,n,sd(t,r),i);gf(t,r)}return null}function h(i,o,s,c){for(var l=null,u=null,d=o,h=o=0,g=null;d!==null&&h<s.length;h++){d.index>h?(g=d,d=null):g=d.sibling;var _=p(i,d,s[h],c);if(_===null){d===null&&(d=g);break}e&&d&&_.alternate===null&&t(i,d),o=a(_,o,h),u===null?l=_:u.sibling=_,u=_,d=g}if(h===s.length)return n(i,d),A&&su(i,h),l;if(d===null){for(;h<s.length;h++)(d=f(i,s[h],c))!==null&&(o=a(d,o,h),u===null?l=d:u.sibling=d,u=d);return A&&su(i,h),l}for(d=r(d);h<s.length;h++)(g=m(d,i,h,s[h],c))!==null&&(e&&(_=g.alternate)!==null&&d.delete(_.key===null?h:_.key),o=a(g,o,h),u===null?l=g:u.sibling=g,u=g);return e&&d.forEach(function(e){return t(i,e)}),A&&su(i,h),l}function g(i,o,c,l){if(c==null)throw Error(s(151));for(var u=null,d=null,h=o,g=o=0,_=null,v=c.next();h!==null&&!v.done;g++,v=c.next()){h.index>g?(_=h,h=null):_=h.sibling;var y=p(i,h,v.value,l);if(y===null){h===null&&(h=_);break}e&&h&&y.alternate===null&&t(i,h),o=a(y,o,g),d===null?u=y:d.sibling=y,d=y,h=_}if(v.done)return n(i,h),A&&su(i,g),u;if(h===null){for(;!v.done;g++,v=c.next())(v=f(i,v.value,l))!==null&&(o=a(v,o,g),d===null?u=v:d.sibling=v,d=v);return A&&su(i,g),u}for(h=r(h);!v.done;g++,v=c.next())(v=m(h,i,g,v.value,l))!==null&&(e&&(_=v.alternate)!==null&&h.delete(_.key===null?g:_.key),o=a(v,o,g),d===null?u=v:d.sibling=v,d=v);return e&&h.forEach(function(e){return t(i,e)}),A&&su(i,g),u}function _(e,r,a,c){if(typeof a==`object`&&a&&a.type===se&&a.key===null&&a.props.ref===void 0&&(a=a.props.children),typeof a==`object`&&a){switch(a.$$typeof){case ae:e:{for(var l=a.key;r!==null;){if(r.key===l){if((l=a.type)===se){if(r.tag===7){n(e,r.sibling),c=i(r,a.props.children),hf(c,a),c.return=e,e=c;break e}}else if(r.elementType===l||typeof l==`object`&&l&&l.$$typeof===ge&&cf(l)===r.type){n(e,r.sibling),c=i(r,a.props),hf(c,a),c.return=e,e=c;break e}n(e,r);break}t(e,r),r=r.sibling}a.type===se?(c=yl(a.props.children,e.mode,c,a.key),hf(c,a),c.return=e,e=c):(c=vl(a.type,a.key,a.props,null,e.mode,c),hf(c,a),c.return=e,e=c)}return o(e);case oe:e:{for(l=a.key;r!==null;){if(r.key===l){if(r.tag===4&&r.stateNode.containerInfo===a.containerInfo&&r.stateNode.implementation===a.implementation){n(e,r.sibling),c=i(r,a.children||[]),c.return=e,e=c;break e}n(e,r);break}t(e,r),r=r.sibling}c=Sl(a,e.mode,c),c.return=e,e=c}return o(e);case ge:return a=cf(a),_(e,r,a,c)}if(Ee(a))return h(e,r,a,c);if(Ce(a)){if(typeof(l=Ce(a))!=`function`)throw Error(s(150));return a=l.call(a),g(e,r,a,c)}if(typeof a.then==`function`)return _(e,r,mf(a),c);if(a.$$typeof===de)return _(e,r,sd(e,a),c);gf(e,a)}return typeof a==`string`&&a!==``||typeof a==`number`||typeof a==`bigint`?(a=``+a,r!==null&&r.tag===6?(n(e,r.sibling),c=i(r,a),c.return=e,e=c):(n(e,r),c=bl(a,e.mode,c),c.return=e,e=c),o(e)):n(e,r)}return function(e,t,n,r){try{pf=0;var i=_(e,t,n,r);return ff=null,i}catch(t){if(t===tf||t===rf)throw t;var a=ml(29,t,null,e.mode);return a.lanes=r,a.return=e,a}}}var vf=_f(!0),yf=_f(!1),bf=!1;function xf(e){e.updateQueue={baseState:e.memoizedState,firstBaseUpdate:null,lastBaseUpdate:null,shared:{pending:null,lanes:0,hiddenCallbacks:null},callbacks:null}}function Sf(e,t){e=e.updateQueue,t.updateQueue===e&&(t.updateQueue={baseState:e.baseState,firstBaseUpdate:e.firstBaseUpdate,lastBaseUpdate:e.lastBaseUpdate,shared:e.shared,callbacks:null})}function Cf(e){return{lane:e,tag:0,payload:null,callback:null,next:null}}function wf(e,t,n){var r=e.updateQueue;if(r===null)return null;if(r=r.shared,W&2){var i=r.pending;return i===null?t.next=t:(t.next=i.next,i.next=t),r.pending=t,t=dl(e),ul(e,null,n),t}return sl(e,r,t,n),dl(e)}function Tf(e,t,n){if((t=t.updateQueue)!==null&&(t=t.shared,n&4194048)){var r=t.lanes;r&=e.pendingLanes,n|=r,t.lanes=n,Tn(e,n)}}function Ef(e,t){var n=e.updateQueue,r=e.alternate;if(r!==null&&(r=r.updateQueue,n===r)){var i=null,a=null;if((n=n.firstBaseUpdate)!==null){do{var o={lane:n.lane,tag:n.tag,payload:n.payload,callback:null,next:null};a===null?i=a=o:a=a.next=o,n=n.next}while(n!==null);a===null?i=a=t:a=a.next=t}else i=a=t;n={baseState:r.baseState,firstBaseUpdate:i,lastBaseUpdate:a,shared:r.shared,callbacks:r.callbacks},e.updateQueue=n}else(e=n.lastBaseUpdate)===null?n.firstBaseUpdate=t:e.next=t,n.lastBaseUpdate=t}var ep=!1;function tp(){if(ep){var e=yd;if(e!==null)throw e}}function np(e,t,n,r){ep=!1;var i=e.updateQueue;bf=!1;var a=i.firstBaseUpdate,o=i.lastBaseUpdate,s=i.shared.pending;if(s!==null){i.shared.pending=null;var c=s,l=c.next;c.next=null,o===null?a=l:o.next=l,o=c;var u=e.alternate;u!==null&&(u=u.updateQueue,(s=u.lastBaseUpdate)!==o&&(s===null?u.firstBaseUpdate=l:s.next=l,u.lastBaseUpdate=c))}if(a!==null){var d=i.baseState;o=0,u=l=c=null,s=a;do{var f=s.lane&-536870913,p=f!==s.lane;if(p?(q&f)===f:(r&f)===f){f!==0&&f===vd&&(ep=!0),u!==null&&(u=u.next={lane:0,tag:s.tag,payload:s.payload,callback:null,next:null});e:{var m=e,h=s;f=t;var g=n;switch(h.tag){case 1:if(typeof(m=h.payload)==`function`){d=m.call(g,d,f);break e}d=m;break e;case 3:m.flags=m.flags&-65537|128;case 0:if(m=h.payload,(f=typeof m==`function`?m.call(g,d,f):m)==null)break e;d=S({},d,f);break e;case 2:bf=!0}}(f=s.callback)!==null&&(e.flags|=64,p&&(e.flags|=8192),(p=i.callbacks)===null?i.callbacks=[f]:p.push(f))}else p={lane:f,tag:s.tag,payload:s.payload,callback:s.callback,next:null},u===null?(l=u=p,c=d):u=u.next=p,o|=f;if((s=s.next)===null){if((s=i.shared.pending)===null)break;p=s,s=p.next,p.next=null,i.lastBaseUpdate=p,i.shared.pending=null}}while(1);u===null&&(c=d),i.baseState=c,i.firstBaseUpdate=l,i.lastBaseUpdate=u,a===null&&(i.shared.lanes=0),i2|=o,e.lanes=o,e.memoizedState=d}}function rp(e,t){if(typeof e!=`function`)throw Error(s(191,e));e.call(t)}function ip(e,t){var n=e.callbacks;if(n!==null)for(e.callbacks=null,e=0;e<n.length;e++)rp(n[e],t)}var ap=nt(null),op=nt(0);function sp(e,t){e=r2,D(op,e),D(ap,t),r2=e|t.baseLanes}function cp(){D(op,r2),D(ap,ap.current)}function lp(){r2=op.current,E(ap),E(op)}var up=nt(null),dp=null;function fp(e){var t=e.alternate;D(_p,_p.current&1),D(up,e),dp===null&&(t===null||ap.current!==null||t.memoizedState!==null)&&(dp=e)}function pp(e){D(_p,_p.current),D(up,e),dp===null&&(dp=e)}function mp(e){e.tag===22?(D(_p,_p.current),D(up,e),dp===null&&(dp=e)):hp()}function hp(){D(_p,_p.current),D(up,up.current)}function gp(e){E(up),dp===e&&(dp=null),E(_p)}var _p=nt(0);function vp(e,t){D(up,up.current),D(_p,t)}function yp(e){E(_p),E(up),dp===e&&(dp=null)}function bp(e){for(var t=e;t!==null;){if(t.tag===13){var n=t.memoizedState;if(n!==null&&((n=n.dehydrated)===null||E8(n)||ex(n)))return t}else if(t.tag===19&&t.memoizedProps.revealOrder!==`independent`){if(t.flags&128)return t}else if(t.child!==null){t.child.return=t,t=t.child;continue}if(t===e)break;for(;t.sibling===null;){if(t.return===null||t.return===e)return null;t=t.return}t.sibling.return=t.return,t=t.sibling}return null}var xp=0,M=null,N=null,P=null,Sp=!1,Cp=!1,wp=!1,Tp=0,Ep=0,em=null,tm=0;function F(){throw Error(s(321))}function nm(e,t){if(t===null)return!1;for(var n=0;n<t.length&&n<e.length;n++)if(!Cs(e[n],t[n]))return!1;return!0}function rm(e,t,n,r,i,a){return xp=a,M=t,t.memoizedState=null,t.updateQueue=null,t.lanes=0,C.H=e===null||e.memoizedState===null?yg:bg,wp=!1,a=n(r,i),wp=!1,Cp&&(a=am(t,n,r,i)),im(e),a}function im(e){C.H=vg;var t=N!==null&&N.next!==null;if(xp=0,P=N=M=null,Sp=!1,Ep=0,em=null,t)throw Error(s(300));e===null||L||(e=e.dependencies)!==null&&id(e)&&(L=!0)}function am(e,t,n,r){M=e;var i=0;do{if(Cp&&(em=null),Ep=0,Cp=!1,25<=i)throw Error(s(301));if(i+=1,P=N=null,e.updateQueue!=null){var a=e.updateQueue;a.lastEffect=null,a.events=null,a.stores=null,a.memoCache!=null&&(a.memoCache.index=0)}C.H=xg,a=t(n,r)}while(Cp);return a}function om(){var e=C.H,t=e.useState()[0];return t=typeof t.then==`function`?fm(t):t,e=e.useState()[0],(N===null?null:N.memoizedState)!==e&&(M.flags|=1024),t}function sm(){var e=Tp!==0;return Tp=0,e}function cm(e,t,n){t.updateQueue=e.updateQueue,t.flags&=-2053,e.lanes&=~n}function lm(e){if(Sp){for(e=e.memoizedState;e!==null;){var t=e.queue;t!==null&&(t.pending=null),e=e.next}Sp=!1}xp=0,P=N=M=null,Cp=!1,Ep=Tp=0,em=null}function um(){var e={memoizedState:null,baseState:null,baseQueue:null,queue:null,next:null};return P===null?M.memoizedState=P=e:P=P.next=e,P}function I(){if(N===null){var e=M.alternate;e=e===null?null:e.memoizedState}else e=N.next;var t=P===null?M.memoizedState:P.next;if(t!==null)P=t,N=e;else{if(e===null)throw M.alternate===null?Error(s(467)):Error(s(310));N=e,e={memoizedState:N.memoizedState,baseState:N.baseState,baseQueue:N.baseQueue,queue:N.queue,next:null},P===null?M.memoizedState=P=e:P=P.next=e}return P}function dm(){return{lastEffect:null,events:null,stores:null,memoCache:null}}function fm(e){var t=Ep;return Ep+=1,em===null&&(em=[]),e=sf(em,e,t),t=M,(P===null?t.memoizedState:P.next)===null&&(t=t.alternate,C.H=t===null||t.memoizedState===null?yg:bg),e}function pm(e){if(typeof e==`object`&&e){if(typeof e.then==`function`)return fm(e);if(e.$$typeof===xe)return;if(e.$$typeof===de)return od(e)}throw Error(s(438,String(e)))}function mm(e){var t=null,n=M.updateQueue;if(n!==null&&(t=n.memoCache),t==null){var r=M.alternate;r!==null&&(r=r.updateQueue)!==null&&(r=r.memoCache)!=null&&(t={data:r.data.map(function(e){return e.slice()}),index:0})}if(t??={data:[],index:0},n===null&&(n=dm(),M.updateQueue=n),n.memoCache=t,(n=t.data[t.index])===void 0)for(n=t.data[t.index]=Array(e),r=0;r<e;r++)n[r]=ye;return t.index++,n}function hm(e,t){return typeof t==`function`?t(e):t}function gm(e){return _m(I(),N,e)}function _m(e,t,n){var r=e.queue;if(r===null)throw Error(s(311));r.lastRenderedReducer=n;var i=e.baseQueue,a=r.pending;if(a!==null){if(i!==null){var o=i.next;i.next=a.next,a.next=o}t.baseQueue=i=a,r.pending=null}if(a=e.baseState,i===null)e.memoizedState=a;else{t=i.next;var c=o=null,l=null,u=t,d=!1;do{var f=u.lane&-536870913;if(f===u.lane?(xp&f)===f:(q&f)===f){var p=u.revertLane;if(p===0)l!==null&&(l=l.next={lane:0,revertLane:0,gesture:null,action:u.action,hasEagerState:u.hasEagerState,eagerState:u.eagerState,next:null}),f===vd&&(d=!0);else if((xp&p)===p){u=u.next,p===vd&&(d=!0);continue}else f={lane:0,revertLane:u.revertLane,gesture:null,action:u.action,hasEagerState:u.hasEagerState,eagerState:u.eagerState,next:null},l===null?(c=l=f,o=a):l=l.next=f,M.lanes|=p,i2|=p;f=u.action,wp&&n(a,f),a=u.hasEagerState?u.eagerState:n(a,f)}else p={lane:f,revertLane:u.revertLane,gesture:u.gesture,action:u.action,hasEagerState:u.hasEagerState,eagerState:u.eagerState,next:null},l===null?(c=l=p,o=a):l=l.next=p,M.lanes|=f,i2|=f;u=u.next}while(u!==null&&u!==t);if(l===null?o=a:l.next=c,!Cs(a,e.memoizedState)&&(L=!0,d&&(n=yd)!==null))throw n;e.memoizedState=a,e.baseState=o,e.baseQueue=l,r.lastRenderedState=a}return i===null&&(r.lanes=0),[e.memoizedState,r.dispatch]}function vm(e){var t=I(),n=t.queue;if(n===null)throw Error(s(311));n.lastRenderedReducer=e;var r=n.dispatch,i=n.pending,a=t.memoizedState;if(i!==null){n.pending=null;var o=i=i.next;do a=e(a,o.action),o=o.next;while(o!==i);Cs(a,t.memoizedState)||(L=!0),t.memoizedState=a,t.baseQueue===null&&(t.baseState=a),n.lastRenderedState=a}return[a,r]}function ym(e,t,n){var r=M,i=I(),a=A;if(a){if(n===void 0)throw Error(s(407));n=n()}else n=t();var o=!Cs((N||i).memoizedState,n);if(o&&(i.memoizedState=n,L=!0),i=i.queue,_h(Sm.bind(null,r,i,e),[e]),e=i.getSnapshot!==t||o||P!==null&&!!(P.memoizedState.tag&1),fh(e?9:8,{destroy:void 0},xm.bind(null,r,i,n,t),null),e){if(r.flags|=2048,G===null)throw Error(s(349));a||xp&127||bm(r,t,n)}return n}function bm(e,t,n){e.flags|=16384,e={getSnapshot:t,value:n},(t=M.updateQueue)===null?(t=dm(),M.updateQueue=t,t.stores=[e]):(n=t.stores)===null?t.stores=[e]:n.push(e)}function xm(e,t,n,r){t.value=n,t.getSnapshot=r,Cm(t)&&wm(e)}function Sm(e,t,n){return n(function(){Cm(t)&&wm(e)})}function Cm(e){var t=e.getSnapshot;e=e.value;try{var n=t();return!Cs(e,n)}catch{return!0}}function wm(e){var t=ll(e,2);t!==null&&i4(t,e,2)}function Tm(e){var t=um();if(typeof e==`function`){var n=e;if(e=n(),wp){cn(!0);try{n()}finally{cn(!1)}}}return t.memoizedState=t.baseState=e,t.queue={pending:null,lanes:0,dispatch:null,lastRenderedReducer:hm,lastRenderedState:e},t}function Em(e,t,n,r){return e.baseState=n,_m(e,N,typeof r==`function`?r:hm)}function eh(e,t,n,r,i){if(hg(e))throw Error(s(485));if((e=t.action)!==null){var a={payload:i,action:e,next:null,isTransition:!0,status:`pending`,value:null,reason:null,listeners:[],then:function(e){a.listeners.push(e)}};C.T===null?a.isTransition=!1:n(!0),r(a),(n=t.pending)===null?(a.next=t.pending=a,th(t,a)):(a.next=n.next,t.pending=n.next=a)}}function th(e,t){var n=t.action,r=t.payload,i=e.state;if(t.isTransition){var a=C.T,o={};o.types=a===null?null:a.types,C.T=o;try{var s=n(i,r),c=C.S;c!==null&&c(o,s),nh(e,t,s)}catch(n){ih(e,t,n)}finally{a!==null&&o.types!==null&&(a.types=o.types),C.T=a}}else try{a=n(i,r),nh(e,t,a)}catch(n){ih(e,t,n)}}function nh(e,t,n){typeof n==`object`&&n&&typeof n.then==`function`?n.then(function(n){rh(e,t,n)},function(n){return ih(e,t,n)}):rh(e,t,n)}function rh(e,t,n){t.status=`fulfilled`,t.value=n,ah(t),e.state=n,(t=e.pending)!==null&&((n=t.next)===t?e.pending=null:(n=n.next,t.next=n,th(e,n)))}function ih(e,t,n){var r=e.pending;if(e.pending=null,r!==null){r=r.next;do t.status=`rejected`,t.reason=n,ah(t),t=t.next;while(t!==r)}e.action=null}function ah(e){e=e.listeners;for(var t=0;t<e.length;t++)(0,e[t])()}function oh(e,t){return t}function sh(e,t){if(A){var n=G.formState;if(n!==null){e:{var r=M;if(A){if(k){t:{for(var i=k,a=mu;i.nodeType!==8;)if(!a||(i=nx(i.nextSibling))===null){i=null;break t}a=i.data,i=a===`F!`||a===`F`?i:null}if(i){k=nx(i.nextSibling),r=i.data===`F!`;break e}}gu(r)}r=!1}r&&(t=n[0])}}return n=um(),n.memoizedState=n.baseState=t,r={pending:null,lanes:0,dispatch:null,lastRenderedReducer:oh,lastRenderedState:t},n.queue=r,n=fg.bind(null,M,r),r.dispatch=n,r=Tm(!1),a=mg.bind(null,M,!1,r.queue),r=um(),i={state:t,dispatch:null,action:e,pending:null},r.queue=i,n=eh.bind(null,M,i,a,n),i.dispatch=n,r.memoizedState=e,[t,n,!1]}function ch(e){return lh(I(),N,e)}function lh(e,t,n){if(t=_m(e,t,oh)[0],e=gm(hm)[0],typeof t==`object`&&t&&typeof t.then==`function`)try{var r=fm(t)}catch(e){throw e===tf?rf:e}else r=t;t=I();var i=t.queue,a=i.dispatch;return n!==t.memoizedState&&(M.flags|=2048,fh(9,{destroy:void 0},uh.bind(null,i,n),null)),[r,a,e]}function uh(e,t){e.action=t}function dh(e){var t=I(),n=N;if(n!==null)return lh(t,n,e);I(),t=t.memoizedState,n=I();var r=n.queue.dispatch;return n.memoizedState=e,[t,r,!1]}function fh(e,t,n,r){return e={tag:e,create:n,deps:r,inst:t,next:null},(t=M.updateQueue)===null&&(t=dm(),M.updateQueue=t),(n=t.lastEffect)===null?t.lastEffect=e.next=e:(r=n.next,n.next=e,e.next=r,t.lastEffect=e),e}function ph(){return I().memoizedState}function mh(e,t,n,r){var i=um();M.flags|=e,i.memoizedState=fh(1|t,{destroy:void 0},n,r===void 0?null:r)}function hh(e,t,n,r){var i=I();r=r===void 0?null:r;var a=i.memoizedState.inst;N!==null&&r!==null&&nm(r,N.memoizedState.deps)?i.memoizedState=fh(t,a,n,r):(M.flags|=e,i.memoizedState=fh(1|t,a,n,r))}function gh(e,t){mh(8390656,8,e,t)}function _h(e,t){hh(2048,8,e,t)}function vh(e){M.flags|=4;var t=M.updateQueue;if(t===null)t=dm(),M.updateQueue=t,t.events=[e];else{var n=t.events;n===null?t.events=[e]:n.push(e)}}function yh(e){var t=I().memoizedState;return vh({ref:t,nextImpl:e}),function(){if(W&2)throw Error(s(440));return t.impl.apply(void 0,arguments)}}function bh(e,t){return hh(4,2,e,t)}function xh(e,t){return hh(4,4,e,t)}function Sh(e,t){if(typeof t==`function`){e=e();var n=t(e);return function(){typeof n==`function`?n():t(null)}}if(t!=null)return e=e(),t.current=e,function(){t.current=null}}function Ch(e,t,n){n=n==null?null:n.concat([e]),hh(4,4,Sh.bind(null,t,e),n)}function wh(){}function Th(e,t){var n=I();t=t===void 0?null:t;var r=n.memoizedState;return t!==null&&nm(t,r[1])?r[0]:(n.memoizedState=[e,t],e)}function Eh(e,t){var n=I();t=t===void 0?null:t;var r=n.memoizedState;if(t!==null&&nm(t,r[1]))return r[0];if(r=e(),wp){cn(!0);try{e()}finally{cn(!1)}}return n.memoizedState=[r,t],r}function eg(e,t,n){return n===void 0||xp&0x40000000&&!(q&261930)?e.memoizedState=t:(e.memoizedState=n,e=n4(),M.lanes|=e,i2|=e,n)}function tg(e,t,n,r){return Cs(n,t)?n:ap.current===null?!(xp&106)||xp&0x40000000&&!(q&261930)?(L=!0,e.memoizedState=n):(e=n4(),M.lanes|=e,i2|=e,t):(e=eg(e,n,r),Cs(e,t)||(L=!0),e)}function ng(e,t,n,r,i){var a=w.p;w.p=a!==0&&8>a?a:8;var o=C.T,s={};s.types=o===null?null:o.types,C.T=s,mg(e,!1,t,n);try{var c=i(),l=C.S;l!==null&&l(s,c),typeof c==`object`&&c&&typeof c.then==`function`?pg(e,t,Sd(c,r),t4(e)):pg(e,t,r,t4(e))}catch(n){pg(e,t,{then:function(){},status:`rejected`,reason:n},t4())}finally{w.p=a,o!==null&&s.types!==null&&(o.types=s.types),C.T=o}}function rg(){}function ig(e,t,n,r){if(e.tag!==5)throw Error(s(476));ng(e,ag(e).queue,t,T,n===null?rg:function(){return og(e),n(r)})}function ag(e){var t=e.memoizedState;if(t!==null)return t;t={memoizedState:T,baseState:T,baseQueue:null,queue:{pending:null,lanes:0,dispatch:null,lastRenderedReducer:hm,lastRenderedState:T},next:null};var n={};return t.next={memoizedState:n,baseState:n,baseQueue:null,queue:{pending:null,lanes:0,dispatch:null,lastRenderedReducer:hm,lastRenderedState:n},next:null},e.memoizedState=t,(e=e.alternate)!==null&&(e.memoizedState=t),t}function og(e){var t=ag(e);t.next===null&&(t=e.alternate.memoizedState),pg(e,t.next.queue,{},t4())}function sg(){return od(_5)}function cg(){return I().memoizedState}function lg(){return I().memoizedState}function ug(e){for(var t=e.return;t!==null;){switch(t.tag){case 24:case 3:var n=t4();e=Cf(n);var r=wf(t,e,n);r!==null&&(i4(r,t,n),Tf(r,t,n)),t={cache:fd()},e.payload=t;return}t=t.return}}function dg(e,t,n){var r=t4();n={lane:r,revertLane:0,gesture:null,action:n,hasEagerState:!1,eagerState:null,next:null},hg(e)?gg(t,n):(n=cl(e,t,n,r))!==null&&(i4(n,e,r),_g(n,t,r))}function fg(e,t,n){pg(e,t,n,t4())}function pg(e,t,n,r){var i={lane:r,revertLane:0,gesture:null,action:n,hasEagerState:!1,eagerState:null,next:null};if(hg(e))gg(t,i);else{var a=e.alternate;if(e.lanes===0&&(a===null||a.lanes===0)&&(a=t.lastRenderedReducer)!==null)try{var o=t.lastRenderedState,s=a(o,n);if(i.hasEagerState=!0,i.eagerState=s,Cs(s,o))return sl(e,t,i,0),G===null&&ol(),!1}catch{}if((n=cl(e,t,i,r))!==null)return i4(n,e,r),_g(n,t,r),!0}return!1}function mg(e,t,n,r){if(r={lane:2,revertLane:t6(),gesture:null,action:r,hasEagerState:!1,eagerState:null,next:null},hg(e)){if(t)throw Error(s(479))}else(t=cl(e,n,r,2))!==null&&i4(t,e,2)}function hg(e){var t=e.alternate;return e===M||t!==null&&t===M}function gg(e,t){Cp=Sp=!0;var n=e.pending;n===null?t.next=t:(t.next=n.next,n.next=t),e.pending=t}function _g(e,t,n){if(n&4194048){var r=t.lanes;r&=e.pendingLanes,n|=r,t.lanes=n,Tn(e,n)}}var vg={readContext:od,use:pm,useCallback:F,useContext:F,useEffect:F,useImperativeHandle:F,useLayoutEffect:F,useInsertionEffect:F,useMemo:F,useReducer:F,useRef:F,useState:F,useDebugValue:F,useDeferredValue:F,useTransition:F,useSyncExternalStore:F,useId:F,useHostTransitionStatus:F,useFormState:F,useActionState:F,useOptimistic:F,useMemoCache:F,useCacheRefresh:F,useEffectEvent:F},yg={readContext:od,use:pm,useCallback:function(e,t){return um().memoizedState=[e,t===void 0?null:t],e},useContext:od,useEffect:gh,useImperativeHandle:function(e,t,n){n=n==null?null:n.concat([e]),mh(4194308,4,Sh.bind(null,t,e),n)},useLayoutEffect:function(e,t){return mh(4194308,4,e,t)},useInsertionEffect:function(e,t){mh(4,2,e,t)},useMemo:function(e,t){var n=um();t=t===void 0?null:t;var r=e();if(wp){cn(!0);try{e()}finally{cn(!1)}}return n.memoizedState=[r,t],r},useReducer:function(e,t,n){var r=um();if(n!==void 0){var i=n(t);if(wp){cn(!0);try{n(t)}finally{cn(!1)}}}else i=t;return r.memoizedState=r.baseState=i,e={pending:null,lanes:0,dispatch:null,lastRenderedReducer:e,lastRenderedState:i},r.queue=e,e=e.dispatch=dg.bind(null,M,e),[r.memoizedState,e]},useRef:function(e){var t=um();return e={current:e},t.memoizedState=e},useState:function(e){e=Tm(e);var t=e.queue,n=fg.bind(null,M,t);return t.dispatch=n,[e.memoizedState,n]},useDebugValue:wh,useDeferredValue:function(e,t){return eg(um(),e,t)},useTransition:function(){var e=Tm(!1);return e=ng.bind(null,M,e.queue,!0,!1),um().memoizedState=e,[!1,e]},useSyncExternalStore:function(e,t,n){var r=M,i=um();if(A){if(n===void 0)throw Error(s(407));n=n()}else{if(n=t(),G===null)throw Error(s(349));q&127||bm(r,t,n)}i.memoizedState=n;var a={value:n,getSnapshot:t};return i.queue=a,gh(Sm.bind(null,r,a,e),[e]),r.flags|=2048,fh(9,{destroy:void 0},xm.bind(null,r,a,n,t),null),n},useId:function(){var e=um(),t=G.identifierPrefix;if(A){var n=ou,r=au;n=(r&~(1<<32-ln(r)-1)).toString(32)+n,t=`_`+t+`R_`+n,n=Tp++,0<n&&(t+=`H`+n.toString(32)),t+=`_`}else n=tm++,t=`_`+t+`r_`+n.toString(32)+`_`;return e.memoizedState=t},useHostTransitionStatus:sg,useFormState:sh,useActionState:sh,useOptimistic:function(e){var t=um();t.memoizedState=t.baseState=e;var n={pending:null,lanes:0,dispatch:null,lastRenderedReducer:null,lastRenderedState:null};return t.queue=n,t=mg.bind(null,M,!0,n),n.dispatch=t,[e,t]},useMemoCache:mm,useCacheRefresh:function(){return um().memoizedState=ug.bind(null,M)},useEffectEvent:function(e){var t=um(),n={impl:e};return t.memoizedState=n,function(){if(W&2)throw Error(s(440));return n.impl.apply(void 0,arguments)}}},bg={readContext:od,use:pm,useCallback:Th,useContext:od,useEffect:_h,useImperativeHandle:Ch,useInsertionEffect:bh,useLayoutEffect:xh,useMemo:Eh,useReducer:gm,useRef:ph,useState:function(){return gm(hm)},useDebugValue:wh,useDeferredValue:function(e,t){return tg(I(),N.memoizedState,e,t)},useTransition:function(){var e=gm(hm)[0],t=I().memoizedState;return[typeof e==`boolean`?e:fm(e),t]},useSyncExternalStore:ym,useId:cg,useHostTransitionStatus:sg,useFormState:ch,useActionState:ch,useOptimistic:function(e,t){return Em(I(),N,e,t)},useMemoCache:mm,useCacheRefresh:lg,useEffectEvent:yh},xg={readContext:od,use:pm,useCallback:Th,useContext:od,useEffect:_h,useImperativeHandle:Ch,useInsertionEffect:bh,useLayoutEffect:xh,useMemo:Eh,useReducer:vm,useRef:ph,useState:function(){return vm(hm)},useDebugValue:wh,useDeferredValue:function(e,t){var n=I();return N===null?eg(n,e,t):tg(n,N.memoizedState,e,t)},useTransition:function(){var e=vm(hm)[0],t=I().memoizedState;return[typeof e==`boolean`?e:fm(e),t]},useSyncExternalStore:ym,useId:cg,useHostTransitionStatus:sg,useFormState:dh,useActionState:dh,useOptimistic:function(e,t){var n=I();return N===null?(n.baseState=e,[e,n.queue.dispatch]):Em(n,N,e,t)},useMemoCache:mm,useCacheRefresh:lg,useEffectEvent:yh};function Sg(e,t,n,r){t=e.memoizedState,n=n(r,t),n=n==null?t:S({},t,n),e.memoizedState=n,e.lanes===0&&(e.updateQueue.baseState=n)}var Cg={enqueueSetState:function(e,t,n){e=e._reactInternals;var r=t4(),i=Cf(r);i.payload=t,n!=null&&(i.callback=n),(t=wf(e,i,r))!==null&&(i4(t,e,r),Tf(t,e,r))},enqueueReplaceState:function(e,t,n){e=e._reactInternals;var r=t4(),i=Cf(r);i.tag=1,i.payload=t,n!=null&&(i.callback=n),(t=wf(e,i,r))!==null&&(i4(t,e,r),Tf(t,e,r))},enqueueForceUpdate:function(e,t){e=e._reactInternals;var n=t4(),r=Cf(n);r.tag=2,t!=null&&(r.callback=t),(t=wf(e,r,n))!==null&&(i4(t,e,n),Tf(t,e,n))}};function wg(e,t,n,r,i,a,o){return typeof(e=e.stateNode).shouldComponentUpdate==`function`?e.shouldComponentUpdate(r,a,o):t.prototype&&t.prototype.isPureReactComponent?!ws(n,r)||!ws(i,a):!0}function Tg(e,t,n,r){e=t.state,typeof t.componentWillReceiveProps==`function`&&t.componentWillReceiveProps(n,r),typeof t.UNSAFE_componentWillReceiveProps==`function`&&t.UNSAFE_componentWillReceiveProps(n,r),t.state!==e&&Cg.enqueueReplaceState(t,t.state,null)}function Eg(e,t){var n=t;if(`ref`in t)for(var r in n={},t)r!==`ref`&&(n[r]=t[r]);if(e=e.defaultProps)for(var i in n===t&&(n=S({},n)),e)n[i]===void 0&&(n[i]=e[i]);return n}function e_(e){nl(e)}function t_(e){console.error(e)}function n_(e){nl(e)}function r_(e,t){try{(0,e.onUncaughtError)(t.value,{componentStack:t.stack})}catch(e){setTimeout(function(){throw e})}}function i_(e,t,n){try{(0,e.onCaughtError)(n.value,{componentStack:n.stack,errorBoundary:t.tag===1?t.stateNode:null})}catch(e){setTimeout(function(){throw e})}}function a_(e,t,n){return n=Cf(n),n.tag=3,n.payload={element:null},n.callback=function(){r_(e,t)},n}function o_(e){return e=Cf(e),e.tag=3,e}function s_(e,t,n,r){var i=n.type.getDerivedStateFromError;if(typeof i==`function`){var a=r.value;e.payload=function(){return i(a)},e.callback=function(){i_(t,n,r)}}var o=n.stateNode;o!==null&&typeof o.componentDidCatch==`function`&&(e.callback=function(){i_(t,n,r),typeof i!=`function`&&(g2===null?g2=new Set([this]):g2.add(this));var e=r.stack;this.componentDidCatch(r.value,{componentStack:e===null?``:e})})}function c_(e,t,n,r,i){if(n.flags|=32768,typeof r==`object`&&r&&typeof r.then==`function`){if((t=n.alternate)!==null&&rd(t,n,i,!0),(n=up.current)!==null){switch(n.tag){case 31:case 13:case 19:return dp===null?g4():n.alternate===null&&Y===0&&(Y=3),n.flags&=-257,n.flags|=65536,n.lanes=i,r===af?n.flags|=16384:((t=n.updateQueue)===null?n.updateQueue=new Set([r]):t.add(r),u3(e,r,i)),!1;case 22:return n.flags|=65536,r===af?n.flags|=16384:((t=n.updateQueue)===null?(t={transitions:null,markerInstances:null,retryQueue:new Set([r])},n.updateQueue=t):(n=t.retryQueue)===null?t.retryQueue=new Set([r]):n.add(r),u3(e,r,i)),!1}throw Error(s(435,n.tag))}return u3(e,r,i),g4(),!1}if(A)return(t=up.current)===null?(r!==hu&&(t=Error(s(423),{cause:r}),Su(wl(t,n))),e=e.current.alternate,e.flags|=65536,i&=-i,e.lanes|=i,r=wl(r,n),i=a_(e.stateNode,r,i),Ef(e,i),Y!==4&&(Y=2)):(!(t.flags&65536)&&(t.flags|=256),t.flags|=65536,t.lanes=i,r!==hu&&(e=Error(s(422),{cause:r}),Su(wl(e,n)))),!1;var a=Error(s(520),{cause:r});if(a=wl(a,n),l2===null?l2=[a]:l2.push(a),Y!==4&&(Y=2),t===null)return!0;r=wl(r,n),n=t;do{switch(n.tag){case 3:return n.flags|=65536,e=i&-i,n.lanes|=e,e=a_(n.stateNode,r,e),Ef(n,e),!1;case 1:if(t=n.type,a=n.stateNode,!(n.flags&128)&&(typeof t.getDerivedStateFromError==`function`||a!==null&&typeof a.componentDidCatch==`function`&&(g2===null||!g2.has(a))))return n.flags|=65536,i&=-i,n.lanes|=i,i=o_(i),s_(i,e,n,r),Ef(n,i),!1;break;case 22:if(n.memoizedState!==null)return n.flags|=65536,!1}n=n.return}while(n!==null);return!1}var l_=Error(s(461)),L=!1;function R(e,t,n,r){t.child=e===null?yf(t,null,n,r):vf(t,e.child,n,r)}function u_(e,t,n,r,i){n=n.render;var a=t.ref;if(`ref`in r){var o={};for(var s in r)s!==`ref`&&(o[s]=r[s])}else o=r;return ad(t),r=rm(e,t,n,o,a,i),s=sm(),e!==null&&!L?(cm(e,t,i),d1(e,t,i)):(A&&s&&lu(t),t.flags|=1,R(e,t,r,i),t.child)}function d_(e,t,n,r,i){if(e===null){var a=n.type;return typeof a==`function`&&!hl(a)&&a.defaultProps===void 0&&n.compare===null?(t.tag=15,t.type=a,f_(e,t,a,r,i)):(e=vl(n.type,null,r,t,t.mode,i),e.ref=t.ref,e.return=t,t.child=e)}if(a=e.child,!f1(e,i)){var o=a.memoizedProps;if(n=n.compare,n=n===null?ws:n,n(o,r)&&e.ref===t.ref)return d1(e,t,i)}return t.flags|=1,e=gl(a,r),e.ref=t.ref,e.return=t,t.child=e}function f_(e,t,n,r,i){if(e!==null){var a=e.memoizedProps;if(ws(a,r)&&e.ref===t.ref){if(L=!1,t.pendingProps=r=a,f1(e,i))e.flags&131072&&(L=!0);else return t.lanes=e.lanes,d1(e,t,i)}}return b_(e,t,n,r,i)}function p_(e,t,n,r){var i=r.children,a=e===null?null:e.memoizedState;if(e===null&&t.stateNode===null&&(t.stateNode={_visibility:1,_pendingMarkers:null,_retryCache:null,_transitions:null}),r.mode===`hidden`){if(t.flags&128){if(a=a===null?n:a.baseLanes|n,e!==null){for(r=t.child=e.child,i=0;r!==null;)i=i|r.lanes|r.childLanes,r=r.sibling;r=i&~a}else r=0,t.child=null;return h_(e,t,a,n,r)}if(n&536870912)t.memoizedState={baseLanes:0,cachePool:null},e!==null&&Ed(t,a===null?null:a.cachePool),a===null?cp():sp(t,a),mp(t);else return r=t.lanes=536870912,h_(e,t,a===null?n:a.baseLanes|n,n,r)}else a===null?(e!==null&&Ed(t,null),cp(),hp()):(Ed(t,a.cachePool),sp(t,a),hp(),t.memoizedState=null);return R(e,t,i,n),t.child}function m_(e,t){return e!==null&&e.tag===22||t.stateNode!==null||(t.stateNode={_visibility:1,_pendingMarkers:null,_retryCache:null,_transitions:null}),t.sibling}function h_(e,t,n,r,i){var a=Td();return a=a===null?null:{parent:j._currentValue,pool:a},t.memoizedState={baseLanes:n,cachePool:a},e!==null&&Ed(t,null),cp(),mp(t),e!==null&&rd(e,t,r,!0),t.childLanes=i,null}function g_(e,t){return t=n1({mode:t.mode,children:t.children},e.mode),t.ref=e.ref,e.child=t,t.return=e,t}function __(e,t,n){return vf(t,e.child,null,n),e=g_(t,t.pendingProps),e.flags|=2,gp(t),t.memoizedState=null,e}function v_(e,t,n){var r=t.pendingProps,i=!!(t.flags&128);if(t.flags&=-129,e===null){if(A){if(r.mode===`hidden`)return e=g_(t,r),t.lanes=536870912,e.memoizedState={baseLanes:0,cachePool:null},m_(null,e);if(pp(t),(e=k)?(e=T8(e,mu),(e=e!==null&&e.data===`&`?e:null)!==null&&(t.memoizedState={dehydrated:e,treeContext:iu===null?null:{id:au,overflow:ou},retryLane:536870912,hydrationErrors:null},n=xl(e),n.return=t,t.child=n,fu=t,k=null)):e=null,e===null)throw gu(t);return t.lanes=536870912,null}return g_(t,r)}var a=e.memoizedState;if(a!==null){var o=a.dehydrated;if(pp(t),i){if(t.flags&256)t.flags&=-257,t=__(e,t,n);else if(t.memoizedState!==null)t.child=e.child,t.flags|=128,t=null;else throw Error(s(558))}else if(L||rd(e,t,n,!1),i=(n&e.childLanes)!==0,L||i){if(ap.current===null){if((r=G)!==null&&(o=En(r,n))!==0&&o!==a.retryLane)throw a.retryLane=o,ll(e,o),i4(r,e,o),l_;g4()}t=__(e,t,n)}else e=a.treeContext,k=nx(o.nextSibling),fu=t,A=!0,pu=null,mu=!1,e!==null&&du(t,e),t=g_(t,r),t.flags|=0x8001000;return t}return e=gl(e.child,{mode:r.mode,children:r.children}),e.ref=t.ref,t.child=e,e.return=t,e}function y_(e,t){var n=t.ref;if(n===null)e!==null&&e.ref!==null&&(t.flags|=4194816);else{if(typeof n!=`function`&&typeof n!=`object`)throw Error(s(284));(e===null||e.ref!==n)&&(t.flags|=4194816)}}function b_(e,t,n,r,i){return ad(t),n=rm(e,t,n,r,void 0,i),r=sm(),e!==null&&!L?(cm(e,t,i),d1(e,t,i)):(A&&r&&lu(t),t.flags|=1,R(e,t,n,i),t.child)}function x_(e,t,n,r,i,a){return ad(t),t.updateQueue=null,n=am(t,r,n,i),im(e),r=sm(),e!==null&&!L?(cm(e,t,a),d1(e,t,a)):(A&&r&&lu(t),t.flags|=1,R(e,t,n,a),t.child)}function S_(e,t,n,r,i){if(ad(t),t.stateNode===null){var a=fl,o=n.contextType;typeof o==`object`&&o&&(a=od(o)),a=new n(r,a),t.memoizedState=a.state!==null&&a.state!==void 0?a.state:null,a.updater=Cg,t.stateNode=a,a._reactInternals=t,a=t.stateNode,a.props=r,a.state=t.memoizedState,a.refs={},xf(t),o=n.contextType,a.context=typeof o==`object`&&o?od(o):fl,a.state=t.memoizedState,typeof(o=n.getDerivedStateFromProps)==`function`&&(Sg(t,n,o,r),a.state=t.memoizedState),typeof n.getDerivedStateFromProps==`function`||typeof a.getSnapshotBeforeUpdate==`function`||typeof a.UNSAFE_componentWillMount!=`function`&&typeof a.componentWillMount!=`function`||(o=a.state,typeof a.componentWillMount==`function`&&a.componentWillMount(),typeof a.UNSAFE_componentWillMount==`function`&&a.UNSAFE_componentWillMount(),o!==a.state&&Cg.enqueueReplaceState(a,a.state,null),np(t,r,a,i),tp(),a.state=t.memoizedState),typeof a.componentDidMount==`function`&&(t.flags|=4194308),r=!0}else if(e===null){a=t.stateNode;var s=t.memoizedProps,c=Eg(n,s);a.props=c;var l=a.context,u=n.contextType;o=fl,typeof u==`object`&&u&&(o=od(u));var d=n.getDerivedStateFromProps;u=typeof d==`function`||typeof a.getSnapshotBeforeUpdate==`function`,s=t.pendingProps!==s,u||typeof a.UNSAFE_componentWillReceiveProps!=`function`&&typeof a.componentWillReceiveProps!=`function`||(s||l!==o)&&Tg(t,a,r,o),bf=!1;var f=t.memoizedState;a.state=f,np(t,r,a,i),tp(),l=t.memoizedState,s||f!==l||bf?(typeof d==`function`&&(Sg(t,n,d,r),l=t.memoizedState),(c=bf||wg(t,n,c,r,f,l,o))?(u||typeof a.UNSAFE_componentWillMount!=`function`&&typeof a.componentWillMount!=`function`||(typeof a.componentWillMount==`function`&&a.componentWillMount(),typeof a.UNSAFE_componentWillMount==`function`&&a.UNSAFE_componentWillMount()),typeof a.componentDidMount==`function`&&(t.flags|=4194308)):(typeof a.componentDidMount==`function`&&(t.flags|=4194308),t.memoizedProps=r,t.memoizedState=l),a.props=r,a.state=l,a.context=o,r=c):(typeof a.componentDidMount==`function`&&(t.flags|=4194308),r=!1)}else{a=t.stateNode,Sf(e,t),o=t.memoizedProps,u=Eg(n,o),a.props=u,d=t.pendingProps,f=a.context,l=n.contextType,c=fl,typeof l==`object`&&l&&(c=od(l)),s=n.getDerivedStateFromProps,(l=typeof s==`function`||typeof a.getSnapshotBeforeUpdate==`function`)||typeof a.UNSAFE_componentWillReceiveProps!=`function`&&typeof a.componentWillReceiveProps!=`function`||(o!==d||f!==c)&&Tg(t,a,r,c),bf=!1,f=t.memoizedState,a.state=f,np(t,r,a,i),tp();var p=t.memoizedState;o!==d||f!==p||bf||e!==null&&e.dependencies!==null&&id(e.dependencies)?(typeof s==`function`&&(Sg(t,n,s,r),p=t.memoizedState),(u=bf||wg(t,n,u,r,f,p,c)||e!==null&&e.dependencies!==null&&id(e.dependencies))?(l||typeof a.UNSAFE_componentWillUpdate!=`function`&&typeof a.componentWillUpdate!=`function`||(typeof a.componentWillUpdate==`function`&&a.componentWillUpdate(r,p,c),typeof a.UNSAFE_componentWillUpdate==`function`&&a.UNSAFE_componentWillUpdate(r,p,c)),typeof a.componentDidUpdate==`function`&&(t.flags|=4),typeof a.getSnapshotBeforeUpdate==`function`&&(t.flags|=1024)):(typeof a.componentDidUpdate!=`function`||o===e.memoizedProps&&f===e.memoizedState||(t.flags|=4),typeof a.getSnapshotBeforeUpdate!=`function`||o===e.memoizedProps&&f===e.memoizedState||(t.flags|=1024),t.memoizedProps=r,t.memoizedState=p),a.props=r,a.state=p,a.context=c,r=u):(typeof a.componentDidUpdate!=`function`||o===e.memoizedProps&&f===e.memoizedState||(t.flags|=4),typeof a.getSnapshotBeforeUpdate!=`function`||o===e.memoizedProps&&f===e.memoizedState||(t.flags|=1024),r=!1)}return a=r,y_(e,t),r=!!(t.flags&128),a||r?(a=t.stateNode,n=r&&typeof n.getDerivedStateFromError!=`function`?null:a.render(),t.flags|=1,e!==null&&r?(t.child=vf(t,e.child,null,i),t.child=vf(t,null,n,i)):R(e,t,n,i),t.memoizedState=a.state,e=t.child):e=d1(e,t,i),e}function C_(e,t,n,r){return bu(),t.flags|=256,R(e,t,n,r),t.child}var w_={dehydrated:null,treeContext:null,retryLane:0,hydrationErrors:null};function T_(e){return{baseLanes:e,cachePool:ef()}}function E_(e,t,n){return e=e===null?0:e.childLanes&~n,t&&(e|=s2),e}function e1(e,t,n){var r=t.pendingProps,i=!1,a=!!(t.flags&128),o;if((o=a)||(o=e!==null&&e.memoizedState===null?!1:!!(_p.current&2)),o&&(i=!0,t.flags&=-129),o=!!(t.flags&32),t.flags&=-33,e===null){if(A){if(i?fp(t):hp(),(e=k)?(e=T8(e,mu),(e=e!==null&&e.data!==`&`?e:null)!==null&&(t.memoizedState={dehydrated:e,treeContext:iu===null?null:{id:au,overflow:ou},retryLane:536870912,hydrationErrors:null},n=xl(e),n.return=t,t.child=n,fu=t,k=null)):e=null,e===null)throw gu(t);return t.lanes=ex(e)?32:536870912,null}return a=r.children,r=r.fallback,i?(hp(),i=t.mode,a=n1({mode:`hidden`,children:a},i),r=yl(r,i,n,null),a.return=t,r.return=t,a.sibling=r,t.child=a,r=t.child,r.memoizedState=T_(n),r.childLanes=E_(e,o,n),t.memoizedState=w_,m_(null,r)):(fp(t),t1(t,a))}var s=e.memoizedState;if(s!==null){var c=s.dehydrated;if(c!==null)return i1(e,t,a,o,r,c,s,n)}return i?(hp(),i=r.fallback,a=t.mode,s=e.child,c=s.sibling,r=gl(s,{mode:`hidden`,children:r.children}),r.subtreeFlags=s.subtreeFlags&0x47f00000,c===null?(i=yl(i,a,n,null),i.flags|=2):i=gl(c,i),i.return=t,r.return=t,r.sibling=i,t.child=r,m_(null,r),r=t.child,(i=e.child.memoizedState)===null?i=T_(n):((a=i.cachePool)===null?a=ef():(s=j._currentValue,a=a.parent===s?a:{parent:s,pool:s}),i={baseLanes:i.baseLanes|n,cachePool:a}),r.memoizedState=i,r.childLanes=E_(e,o,n),t.memoizedState=w_,m_(e.child,r)):(fp(t),n=e.child,e=n.sibling,n=gl(n,{mode:`visible`,children:r.children}),n.return=t,n.sibling=null,e!==null&&((o=t.deletions)===null?(t.deletions=[e],t.flags|=16):o.push(e)),t.child=n,t.memoizedState=null,n)}function t1(e,t){return t=n1({mode:`visible`,children:t},e.mode),t.return=e,e.child=t}function n1(e,t){return e=ml(22,e,null,t),e.lanes=0,e}function r1(e,t,n){return vf(t,e.child,null,n),e=t1(t,t.pendingProps.children),e.flags|=2,t.memoizedState=null,e}function i1(e,t,n,r,i,a,o,c){if(n)return t.flags&256?(fp(t),t.flags&=-257,r1(e,t,c)):t.memoizedState===null?(hp(),a=i.fallback,o=t.mode,i=n1({mode:`visible`,children:i.children},o),a=yl(a,o,c,null),a.flags|=2,i.return=t,a.return=t,i.sibling=a,t.child=i,vf(t,e.child,null,c),i=t.child,i.memoizedState=T_(c),i.childLanes=E_(e,r,c),t.memoizedState=w_,m_(null,i)):(hp(),t.child=e.child,t.flags|=128,null);if(fp(t),ex(a)){if(r=a.nextSibling&&a.nextSibling.dataset)var l=r.dgst;return(r=l)!==``&&(i=Error(s(419)),i.stack=``,i.digest=r,Su({value:i,source:null,stack:null})),r1(e,t,c)}if(L||rd(e,t,c,!1),r=(c&e.childLanes)!==0,L||r){if(ap.current!==null)return r1(e,t,c);if((r=G)!==null&&(i=En(r,c))!==0&&i!==o.retryLane)throw o.retryLane=i,ll(e,i),i4(r,e,i),l_;return E8(a)||g4(),r1(e,t,c)}return E8(a)?(t.flags|=192,t.child=e.child,null):(e=o.treeContext,k=nx(a.nextSibling),fu=t,A=!0,pu=null,mu=!1,e!==null&&du(t,e),t=t1(t,i.children),t.flags|=0x8001000,t)}function a1(e,t,n){e.lanes|=t;var r=e.alternate;r!==null&&(r.lanes|=t),td(e.return,t,n)}function o1(e){for(var t=null;e!==null;){var n=e.alternate;n!==null&&bp(n)===null&&(t=e),e=e.sibling}return t}function s1(e,t,n,r,i,a){var o=e.memoizedState;o===null?e.memoizedState={isBackwards:t,rendering:null,renderingStartTime:0,last:r,tail:n,tailMode:i,treeForkCount:a}:(o.isBackwards=t,o.rendering=null,o.renderingStartTime=0,o.last=r,o.tail=n,o.tailMode=i,o.treeForkCount=a)}function c1(e){var t=e.child;for(e.child=null;t!==null;){var n=t.sibling;t.sibling=e.child,e.child=t,t=n}}function l1(e,t,n){var r=t.pendingProps,i=r.revealOrder,a=r.tail;r=r.children;var o=_p.current;if(t.flags&128)return vp(t,o),null;var s=!!(o&2);if(s?(o=o&1|2,t.flags|=128):o&=1,vp(t,o),i===`backwards`&&e!==null?(c1(e),R(e,t,r,n),c1(e)):R(e,t,r,n),r=A?tu:0,!s&&e!==null&&e.flags&128)e:for(e=t.child;e!==null;){if(e.tag===13)e.memoizedState!==null&&a1(e,n,t);else if(e.tag===19)a1(e,n,t);else if(e.child!==null){e.child.return=e,e=e.child;continue}if(e===t)break;for(;e.sibling===null;){if(e.return===null||e.return===t)break e;e=e.return}e.sibling.return=e.return,e=e.sibling}switch(i){case`backwards`:(n=o1(t.child))===null?(i=t.child,t.child=null):(i=n.sibling,n.sibling=null,c1(t)),s1(t,!0,i,null,a,r);break;case`unstable_legacy-backwards`:for(n=null,i=t.child,t.child=null;i!==null;){if((e=i.alternate)!==null&&bp(e)===null){t.child=i;break}e=i.sibling,i.sibling=n,n=i,i=e}s1(t,!0,n,null,a,r);break;case`together`:s1(t,!1,null,null,void 0,r);break;case`independent`:t.memoizedState=null;break;default:(n=o1(t.child))===null?(i=t.child,t.child=null):(i=n.sibling,n.sibling=null),s1(t,!1,i,n,a,r)}return t.child}function u1(e,t,n){var r=t.pendingProps;return Eu(t,t.type,r.value),R(e,t,r.children,n),t.child}function d1(e,t,n){if(e!==null&&(t.dependencies=e.dependencies),i2|=t.lanes,(n&t.childLanes)===0){if(e!==null){if(rd(e,t,n,!1),(n&t.childLanes)===0)return null}else return null}if(e!==null&&t.child!==e.child)throw Error(s(153));if(t.child!==null){for(e=t.child,n=gl(e,e.pendingProps),t.child=n,n.return=t;e.sibling!==null;)e=e.sibling,n=n.sibling=gl(e,e.pendingProps),n.return=t;n.sibling=null}return t.child}function f1(e,t){return(e.lanes&t)!==0||!!((e=e.dependencies)!==null&&id(e))}function p1(e,t,n){switch(t.tag){case 3:st(t,t.stateNode.containerInfo),Eu(t,j,e.memoizedState.cache),bu();break;case 27:case 5:lt(t);break;case 4:st(t,t.stateNode.containerInfo);break;case 10:Eu(t,t.type,t.memoizedProps.value);break;case 31:if(t.memoizedState!==null)return t.flags|=128,pp(t),null;break;case 13:var r=t.memoizedState;if(r!==null){if(r.dehydrated!==null)return fp(t),t.flags|=128,null;r=rd(e,t,n,!1);var i=t.child.childLanes;return r||(n&i)!==0?e1(e,t,n):(fp(t),(e=d1(e,t,n))===null?null:e.sibling)}fp(t);break;case 19:if(t.flags&128)return l1(e,t,n);if(i=!!(e.flags&128),r=(n&t.childLanes)!==0,r||=(rd(e,t,n,!1),(n&t.childLanes)!==0),i){if(r)return l1(e,t,n);t.flags|=128}if((i=t.memoizedState)!==null&&(i.rendering=null,i.tail=null,i.lastEffect=null),vp(t,_p.current),r)break;return null;case 22:return t.lanes=0,p_(e,t,n,t.pendingProps);case 24:Eu(t,j,e.memoizedState.cache)}return d1(e,t,n)}function m1(e,t,n){if(e!==null){if(e.memoizedProps!==t.pendingProps)L=!0;else{if(!f1(e,n)&&!(t.flags&128))return L=!1,p1(e,t,n);L=!!(e.flags&131072)}}else L=!1,A&&t.flags&1048576&&cu(t,tu,t.index);switch(t.lanes=0,t.tag){case 16:e:{var r=t.pendingProps;if(e=cf(t.elementType),t.type=e,typeof e==`function`)hl(e)?(r=Eg(e,r),t.tag=1,t=S_(null,t,e,r,n)):(t.tag=0,t=b_(null,t,e,r,n));else{if(e!=null){var i=e.$$typeof;if(i===fe){t.tag=11,t=u_(null,t,e,r,n);break e}if(i===he){t.tag=14,t=d_(null,t,e,r,n);break e}if(i===de){t.tag=10,t.type=e,t=u1(null,t,n);break e}}throw t=Te(e)||e,Error(s(306,t,``))}}return t;case 0:return b_(e,t,t.type,t.pendingProps,n);case 1:return r=t.type,i=Eg(r,t.pendingProps),S_(e,t,r,i,n);case 3:e:{if(st(t,t.stateNode.containerInfo),e===null)throw Error(s(387));r=t.pendingProps;var a=t.memoizedState;i=a.element,Sf(e,t),np(t,r,null,n);var o=t.memoizedState;if(r=o.cache,Eu(t,j,r),r!==a.cache&&nd(t,[j],n,!0),tp(),r=o.element,a.isDehydrated){if(a={element:r,isDehydrated:!1,cache:o.cache},t.updateQueue.baseState=a,t.memoizedState=a,t.flags&256){t=C_(e,t,r,n);break e}if(r!==i){i=wl(Error(s(424)),t),Su(i),t=C_(e,t,r,n);break e}for(e=(e=t.stateNode.containerInfo).nodeType===9?e.body:e.nodeName===`HTML`?e.ownerDocument.body:e,k=nx(e.firstChild),fu=t,A=!0,pu=null,mu=!0,n=yf(t,null,r,n),t.child=n;n;)n.flags=n.flags&-3|0x8001000,n=n.sibling}else{if(bu(),r===i){t=d1(e,t,n);break e}R(e,t,r,n)}t=t.child}return t;case 26:return y_(e,t),e===null?(n=gx(t.type,null,t.pendingProps,null))?t.memoizedState=n:A||(t.stateNode=ob(t.type,t.pendingProps,at.current,t)):t.memoizedState=gx(t.type,e.memoizedProps,t.pendingProps,e.memoizedState),null;case 27:return lt(t),e===null&&A&&(r=t.stateNode=sx(t.type,t.pendingProps,at.current),fu=t,mu=!0,i=k,hb(t.type)?(rx=i,k=nx(r.firstChild)):k=i),R(e,t,t.pendingProps.children,n),y_(e,t),e===null&&(t.flags|=4194304),t.child;case 5:return e===null&&A&&((i=r=k)&&((r=C8(r,t.type,t.pendingProps,mu))===null?i=!1:(t.stateNode=r,fu=t,k=nx(r.firstChild),mu=!1,i=!0)),i||gu(t)),lt(t),i=t.type,a=t.pendingProps,o=e===null?null:e.memoizedProps,r=a.children,sb(i,a)?r=null:o!==null&&sb(i,o)&&(t.flags|=32),t.memoizedState!==null&&(i=rm(e,t,om,null,null,n),_5._currentValue=i),y_(e,t),R(e,t,r,n),t.child;case 6:return e===null&&A&&((e=n=k)&&((n=w8(n,t.pendingProps,mu))===null?e=!1:(t.stateNode=n,fu=t,k=null,e=!0)),e||gu(t)),null;case 13:return e1(e,t,n);case 4:return st(t,t.stateNode.containerInfo),r=t.pendingProps,e===null?t.child=vf(t,null,r,n):R(e,t,r,n),t.child;case 11:return u_(e,t,t.type,t.pendingProps,n);case 7:return r=t.pendingProps,y_(e,t),R(e,t,r,n),t.child;case 8:case 12:return R(e,t,t.pendingProps.children,n),t.child;case 10:return u1(e,t,n);case 9:return i=t.type._context,r=t.pendingProps.children,ad(t),i=od(i),r=r(i),t.flags|=1,R(e,t,r,n),t.child;case 14:return d_(e,t,t.type,t.pendingProps,n);case 15:return f_(e,t,t.type,t.pendingProps,n);case 19:return l1(e,t,n);case 31:return v_(e,t,n);case 22:return p_(e,t,n,t.pendingProps);case 24:return ad(t),r=od(j),e===null?((i=Td())===null&&(i=G,a=fd(),i.pooledCache=a,a.refCount++,a!==null&&(i.pooledCacheLanes|=n),i=a),t.memoizedState={parent:r,cache:i},xf(t),Eu(t,j,i)):((e.lanes&n)!==0&&(Sf(e,t),np(t,null,null,n),tp()),i=e.memoizedState,a=t.memoizedState,i.parent===r?(r=a.cache,Eu(t,j,r),r!==i.cache&&nd(t,[j],n,!0)):(i={parent:r,cache:r},t.memoizedState=i,t.lanes===0&&(t.memoizedState=t.updateQueue.baseState=i),Eu(t,j,r))),R(e,t,t.pendingProps.children,n),t.child;case 30:return t.stateNode===null&&(t.stateNode={autoName:null,paired:null,clones:null,ref:null}),(r=t.pendingProps).name!=null&&r.name!==`auto`?t.flags|=e===null?18882560:18874368:A&&lu(t),e!==null&&e.memoizedProps.name!==r.name?t.flags|=4194816:y_(e,t),R(e,t,r.children,n),t.child;case 29:throw t.pendingProps}throw Error(s(156,t.tag))}function h1(e){e.flags|=4}function g1(e,t,n,r,i){var a;if((a=!!(e.mode&32))&&(a=n===null?i5(t,r):i5(t,r)&&(r.src!==n.src||r.srcSet!==n.srcSet)),a){if(e.flags|=16777216,(i&335544128)===i){if(e.stateNode.complete)e.flags|=8192;else if(p4())e.flags|=8192;else throw lf=af,nf}}else e.flags&=-16777217}function _1(e,t){if(t.type!==`stylesheet`||t.state.loading&4)e.flags&=-16777217;else if(e.flags|=16777216,!a5(t)){if(p4())e.flags|=8192;else throw lf=af,nf}}function v1(e,t){t!==null&&(e.flags|=4),e.flags&16384&&(t=e.tag===22?536870912:bn(),e.lanes|=t,c2|=t)}function y1(e,t){if(!A)switch(e.tailMode){case`visible`:break;case`collapsed`:for(var n=e.tail,r=null;n!==null;)n.alternate!==null&&(r=n),n=n.sibling;r===null?t||e.tail===null?e.tail=null:e.tail.sibling=null:r.sibling=null;break;default:for(t=e.tail,n=null;t!==null;)t.alternate!==null&&(n=t),t=t.sibling;n===null?e.tail=null:n.sibling=null}}function z(e){var t=e.alternate!==null&&e.alternate.child===e.child,n=0,r=0;if(t)for(var i=e.child;i!==null;)n|=i.lanes|i.childLanes,r|=i.subtreeFlags&0x47f00000,r|=i.flags&0x47f00000,i.return=e,i=i.sibling;else for(i=e.child;i!==null;)n|=i.lanes|i.childLanes,r|=i.subtreeFlags,r|=i.flags,i.return=e,i=i.sibling;return e.subtreeFlags|=r,e.childLanes=n,t}function b1(e,t,n){var r=t.pendingProps;switch(uu(t),t.tag){case 16:case 15:case 0:case 11:case 7:case 8:case 12:case 9:case 14:case 1:return z(t),null;case 3:return n=t.stateNode,r=null,e!==null&&(r=e.memoizedState.cache),t.memoizedState.cache!==r&&(t.flags|=2048),ed(j),ct(),n.pendingContext&&(n.context=n.pendingContext,n.pendingContext=null),(e===null||e.child===null)&&(yu(t)?h1(t):e===null||e.memoizedState.isDehydrated&&!(t.flags&256)||(t.flags|=1024,xu())),z(t),null;case 26:var i=t.type,a=t.memoizedState;return e===null?(h1(t),a===null?(z(t),g1(t,i,null,r,n)):(z(t),_1(t,a))):a?a===e.memoizedState?(z(t),t.flags&=-16777217):(h1(t),z(t),_1(t,a)):((e=e.memoizedProps)!==r&&h1(t),z(t),g1(t,i,e,r,n)),null;case 27:if(ut(t),n=at.current,i=t.type,e!==null&&t.stateNode!=null)e.memoizedProps!==r&&h1(t);else{if(!r){if(t.stateNode===null)throw Error(s(166));return z(t),t.subtreeFlags&=-33554433,null}e=rt.current,yu(t)?_u(t,e):(e=sx(i,r,n),t.stateNode=e,h1(t))}return z(t),t.subtreeFlags&=-33554433,null;case 5:if(ut(t),i=t.type,e!==null&&t.stateNode!=null)e.memoizedProps!==r&&h1(t);else{if(!r){if(t.stateNode===null)throw Error(s(166));return z(t),t.subtreeFlags&=-33554433,null}if(a=rt.current,yu(t))_u(t,a);else{var o=rb(at.current);switch(a){case 1:a=o.createElementNS(`http://www.w3.org/2000/svg`,i);break;case 2:a=o.createElementNS(`http://www.w3.org/1998/Math/MathML`,i);break;default:switch(i){case`svg`:a=o.createElementNS(`http://www.w3.org/2000/svg`,i);break;case`math`:a=o.createElementNS(`http://www.w3.org/1998/Math/MathML`,i);break;case`script`:a=o.createElement(`div`),a.innerHTML=`<script><\\/script>`,a=a.removeChild(a.firstChild);break;case`select`:a=typeof r.is==`string`?o.createElement(`select`,{is:r.is}):o.createElement(`select`),r.multiple?a.multiple=!0:r.size&&(a.size=r.size);break;default:a=typeof r.is==`string`?o.createElement(i,{is:r.is}):o.createElement(i)}}a[ar]=t,a[or]=r;e:for(o=t.child;o!==null;){if(o.tag===5||o.tag===6)a.appendChild(o.stateNode);else if(o.tag!==4&&o.tag!==27&&o.child!==null){o.child.return=o,o=o.child;continue}if(o===t)break;for(;o.sibling===null;){if(o.return===null||o.return===t)break e;o=o.return}o.sibling.return=o.return,o=o.sibling}switch(t.stateNode=a,C6(a,i,r),i){case`button`:case`input`:case`select`:case`textarea`:r=!!r.autoFocus;break;case`img`:r=!0;break;default:r=!1}r&&h1(t)}}return z(t),t.subtreeFlags&=-33554433,g1(t,t.type,e===null?null:e.memoizedProps,t.pendingProps,n),null;case 6:if(e&&t.stateNode!=null)e.memoizedProps!==r&&h1(t);else{if(typeof r!=`string`&&t.stateNode===null)throw Error(s(166));if(e=at.current,yu(t)){if(e=t.stateNode,n=t.memoizedProps,r=null,(i=fu)!==null)switch(i.tag){case 27:case 5:r=i.memoizedProps}e[ar]=t,(e=!!(e.nodeValue===n||r!==null&&!0===r.suppressHydrationWarning||x6(e.nodeValue,n)))||gu(t,!0)}else e=rb(e).createTextNode(r),e[ar]=t,t.stateNode=e}return z(t),null;case 31:if(n=t.memoizedState,e===null||e.memoizedState!==null){if(r=yu(t),n!==null){if(e===null){if(!r)throw Error(s(318));if(e=t.memoizedState,!(e=e===null?null:e.dehydrated))throw Error(s(557));e[ar]=t}else bu(),!(t.flags&128)&&(t.memoizedState=null),t.flags|=4;z(t),e=!1}else n=xu(),e!==null&&e.memoizedState!==null&&(e.memoizedState.hydrationErrors=n),e=!0;if(!e)return t.flags&256?(gp(t),t):(gp(t),null);if(t.flags&128)throw Error(s(558))}return z(t),null;case 13:if(r=t.memoizedState,e===null||e.memoizedState!==null&&e.memoizedState.dehydrated!==null){if(i=yu(t),r!==null&&r.dehydrated!==null){if(e===null){if(!i)throw Error(s(318));if(i=t.memoizedState,!(i=i===null?null:i.dehydrated))throw Error(s(317));i[ar]=t}else bu(),!(t.flags&128)&&(t.memoizedState=null),t.flags|=4;z(t),i=!1}else i=xu(),e!==null&&e.memoizedState!==null&&(e.memoizedState.hydrationErrors=i),i=!0;if(!i)return t.flags&256?(gp(t),t):(gp(t),null)}return gp(t),t.flags&128?(t.lanes=n,t):(n=r!==null,e=e!==null&&e.memoizedState!==null,n&&(r=t.child,i=null,r.alternate!==null&&r.alternate.memoizedState!==null&&r.alternate.memoizedState.cachePool!==null&&(i=r.alternate.memoizedState.cachePool.pool),a=null,r.memoizedState!==null&&r.memoizedState.cachePool!==null&&(a=r.memoizedState.cachePool.pool),a!==i&&(r.flags|=2048)),n!==e&&n&&(t.child.flags|=8192),v1(t,t.updateQueue),z(t),null);case 4:return ct(),e===null&&d6(t.stateNode.containerInfo),t.flags|=67108864,z(t),null;case 10:return ed(t.type),z(t),null;case 19:if(yp(t),(r=t.memoizedState)===null)return z(t),null;if(i=!!(t.flags&128),(a=r.rendering)===null){if(i)y1(r,!1);else{if(Y!==0||e!==null&&e.flags&128)for(e=t.child;e!==null;){if((a=bp(e))!==null){for(t.flags|=128,y1(r,!1),e=a.updateQueue,t.updateQueue=e,v1(t,e),t.subtreeFlags=0,e=n,n=t.child;n!==null;)_l(n,e),n=n.sibling;return vp(t,_p.current&1|2),A&&su(t,r.treeForkCount),t.child}e=e.sibling}r.tail!==null&&Ct()>m2&&(t.flags|=128,i=!0,y1(r,!1),t.lanes=4194304)}}else{if(!i){if((e=bp(a))!==null){if(t.flags|=128,i=!0,e=e.updateQueue,t.updateQueue=e,v1(t,e),y1(r,!0),r.tail===null&&r.tailMode!==`collapsed`&&r.tailMode!==`visible`&&!a.alternate&&!A)return z(t),null}else 2*Ct()-r.renderingStartTime>m2&&n!==536870912&&(t.flags|=128,i=!0,y1(r,!1),t.lanes=4194304)}r.isBackwards?(a.sibling=t.child,t.child=a):((e=r.last)===null?t.child=a:e.sibling=a,r.last=a)}if(r.tail!==null){e=r.tail;e:{for(n=e;n!==null;){if(n.alternate!==null){n=!1;break e}n=n.sibling}n=!0}return r.rendering=e,r.tail=e.sibling,r.renderingStartTime=Ct(),e.sibling=null,a=_p.current,a=i?a&1|2:a&1,r.tailMode===`visible`||r.tailMode===`collapsed`||!n||A?vp(t,a):(n=a,D(up,t),D(_p,n),dp===null&&(dp=t)),A&&su(t,r.treeForkCount),e}return z(t),null;case 22:case 23:return gp(t),lp(),r=t.memoizedState!==null,e===null?r&&(t.flags|=8192):e.memoizedState!==null!==r&&(t.flags|=8192),r?n&536870912&&!(t.flags&128)&&(z(t),t.subtreeFlags&6&&(t.flags|=8192)):z(t),(n=t.updateQueue)!==null&&v1(t,n.retryQueue),n=null,e!==null&&e.memoizedState!==null&&e.memoizedState.cachePool!==null&&(n=e.memoizedState.cachePool.pool),r=null,t.memoizedState!==null&&t.memoizedState.cachePool!==null&&(r=t.memoizedState.cachePool.pool),r!==n&&(t.flags|=2048),e!==null&&E(wd),null;case 24:return n=null,e!==null&&(n=e.memoizedState.cache),t.memoizedState.cache!==n&&(t.flags|=2048),ed(j),z(t),null;case 25:return null;case 30:return t.flags|=33554432,z(t),null}throw Error(s(156,t.tag))}function x1(e,t){switch(uu(t),t.tag){case 1:return(e=t.flags)&65536?(t.flags=e&-65537|128,t):null;case 3:return ed(j),ct(),(e=t.flags)&65536&&!(e&128)?(t.flags=e&-65537|128,t):null;case 26:case 27:case 5:return ut(t),null;case 31:if(t.memoizedState!==null){if(gp(t),t.alternate===null)throw Error(s(340));bu()}return(e=t.flags)&65536?(t.flags=e&-65537|128,t):null;case 13:if(gp(t),(e=t.memoizedState)!==null&&e.dehydrated!==null){if(t.alternate===null)throw Error(s(340));bu()}return(e=t.flags)&65536?(t.flags=e&-65537|128,t):null;case 19:return yp(t),(e=t.flags)&65536?(t.flags=e&-65537|128,(e=t.memoizedState)!==null&&(e.rendering=null,e.tail=null),t.flags|=4,t):null;case 4:return ct(),null;case 10:return ed(t.type),null;case 22:case 23:return gp(t),lp(),e!==null&&E(wd),(e=t.flags)&65536?(t.flags=e&-65537|128,t):null;case 24:return ed(j),null;default:return null}}function S1(e,t){switch(uu(t),t.tag){case 3:ed(j),ct();break;case 26:case 27:case 5:ut(t);break;case 4:ct();break;case 31:t.memoizedState!==null&&gp(t);break;case 13:gp(t);break;case 19:yp(t);break;case 10:ed(t.type);break;case 22:case 23:gp(t),lp(),e!==null&&E(wd);break;case 24:ed(j)}}function C1(e,t){try{var n=t.updateQueue,r=n===null?null:n.lastEffect;if(r!==null){var i=r.next;n=i;do{if((n.tag&e)===e){r=void 0;var a=n.create,o=n.inst;r=a(),o.destroy=r}n=n.next}while(n!==i)}}catch(e){Z(t,t.return,e)}}function w1(e,t,n){try{var r=t.updateQueue,i=r===null?null:r.lastEffect;if(i!==null){var a=i.next;r=a;do{if((r.tag&e)===e){var o=r.inst,s=o.destroy;if(s!==void 0){o.destroy=void 0,i=t;var c=n,l=s;try{l()}catch(e){Z(i,c,e)}}}r=r.next}while(r!==a)}}catch(e){Z(t,t.return,e)}}function T1(e){var t=e.updateQueue;if(t!==null){var n=e.stateNode;try{ip(t,n)}catch(t){Z(e,e.return,t)}}}function E1(e,t,n){n.props=Eg(e.type,e.memoizedProps),n.state=e.memoizedState;try{n.componentWillUnmount()}catch(n){Z(e,t,n)}}function e0(e,t){try{var n=e.ref;if(n!==null){switch(e.tag){case 26:case 27:case 5:var r=e.stateNode;break;case 30:var i=e.stateNode,a=Ec(e.memoizedProps,i);(i.ref===null||i.ref.name!==a)&&(i.ref=e8(a)),r=i.ref;break;case 7:if(e.stateNode===null){var o=new t8(e);m(e.child,!1,v8,o,void 0,void 0),e.stateNode=o}r=e.stateNode;break;default:r=e.stateNode}typeof n==`function`?e.refCleanup=n(r):n.current=r}}catch(n){Z(e,t,n)}}function t0(e,t){var n=e.ref,r=e.refCleanup;if(n!==null){if(typeof r==`function`)try{r()}catch(n){Z(e,t,n)}finally{e.refCleanup=null,(e=e.alternate)!=null&&(e.refCleanup=null)}else if(typeof n==`function`)try{n(null)}catch(n){Z(e,t,n)}else n.current=null}}function n0(e,t){if((e.tag===5||e.tag===27||e.tag===6)&&e.alternate===null&&t!==null)for(var n=0;n<t.length;n++)b8(e.stateNode,t[n])}function r0(e){for(var t=e.return;t!==null&&(o0(t)&&b8(e.stateNode,t.stateNode),!a0(t));)t=t.return}function i0(e){for(var t=e.return;t!==null&&(o0(t)&&x8(e.stateNode,t.stateNode),!a0(t));)t=t.return}function a0(e){return e.tag===5||e.tag===3||e.tag===27}function o0(e){return e&&e.tag===7&&e.stateNode!==null}function s0(e){var t=e.type,n=e.memoizedProps,r=e.stateNode;try{switch(t){case`button`:case`input`:case`select`:case`textarea`:n.autoFocus&&r.focus();break;case`img`:n.src?r.src=n.src:n.srcSet&&(r.srcset=n.srcSet)}}catch(t){Z(e,e.return,t)}}function c0(e,t,n){try{var r=e.stateNode;T6(r,e.type,n,t),r[or]=t}catch(t){Z(e,e.return,t)}}function l0(e){return e.tag===5||e.tag===3||e.tag===26||e.tag===27&&hb(e.type)||e.tag===4}function u0(e){e:for(;;){for(;e.sibling===null;){if(e.return===null||l0(e.return))return null;e=e.return}for(e.sibling.return=e.return,e=e.sibling;e.tag!==5&&e.tag!==6&&e.tag!==18;){if(e.tag===27&&hb(e.type)||e.flags&2||e.child===null||e.tag===4)continue e;e.child.return=e,e=e.child}if(!(e.flags&2))return e.stateNode}}function d0(e,t,n,r){var i=e.tag;if(i===5||i===6)i=e.stateNode,t?(n.nodeType===9?n.body:n.nodeName===`HTML`?n.ownerDocument.body:n).insertBefore(i,t):((t=n.nodeType===9?n.body:n.nodeName===`HTML`?n.ownerDocument.body:n).appendChild(i),(n=n._reactRootContainer)!=null||t.onclick!==null||(t.onclick=ea)),n0(e,r),O=!0;else if(i!==4&&(i===27&&(n0(e,r),r=null,hb(e.type)&&(n=e.stateNode,t=null)),(e=e.child)!==null))for(d0(e,t,n,r),e=e.sibling;e!==null;)d0(e,t,n,r),e=e.sibling}function f0(e,t,n,r){var i=e.tag;if(i===5||i===6)i=e.stateNode,t?n.insertBefore(i,t):n.appendChild(i),n0(e,r),O=!0;else if(i!==4&&(i===27&&(n0(e,r),r=null,hb(e.type)&&(n=e.stateNode)),(e=e.child)!==null))for(f0(e,t,n,r),e=e.sibling;e!==null;)f0(e,t,n,r),e=e.sibling}function p0(e){var t=e.stateNode,n=e.memoizedProps;try{for(var r=e.type,i=t.attributes;i.length;)t.removeAttributeNode(i[0]);C6(t,r,n),t[ar]=e,t[or]=n}catch(t){Z(e,e.return,t)}}var m0=!1,h0=null;function g0(e){(e.tag===30||e.subtreeFlags&33554432)&&(m0=!0)}var _0=null;function v0(){var e=_0;return _0=null,e}var y0=0;function b0(e,t,n,r,i){return y0=0,x0(e.child,t,n,r,i)}function x0(e,t,n,r,i){for(var a=!1;e!==null;){if(e.tag===5){var o=e.stateNode;if(r!==null){var s=xb(o);r.push(s),s.view&&(a=!0)}else a||xb(o).view&&(a=!0);m0=!0,vb(o,y0===0?t:t+`_`+y0,n),y0++}else e.tag===22&&e.memoizedState!==null||e.tag===30&&i||x0(e.child,t,n,r,i)&&(a=!0);e=e.sibling}return a}function S0(e,t){for(;e!==null;)e.tag===5?yb(e.stateNode,e.memoizedProps):e.tag===22&&e.memoizedState!==null||e.tag===30&&t||S0(e.child,t),e=e.sibling}function C0(e){if(e.subtreeFlags&18874368)for(e=e.child;e!==null;){if((e.tag!==22||e.memoizedState===null)&&(C0(e),e.tag===30&&e.flags&18874368&&e.stateNode.paired)){var t=e.memoizedProps;if(t.name==null||t.name===`auto`)throw Error(s(544));var n=t.name;(t=tl(t.default,t.share))!==`none`&&(b0(e,n,t,null,!1)||S0(e.child,!1))}e=e.sibling}}function w0(e,t){if(e.tag===30){var n=e.stateNode,r=e.memoizedProps,i=Ec(r,n),a=tl(r.default,n.paired?r.share:r.enter);a===`none`?C0(e):b0(e,i,a,null,!1)?(C0(e),n.paired||t||r4(e,r.onEnter)):S0(e.child,!1)}else if(e.subtreeFlags&33554432)for(e=e.child;e!==null;)w0(e,t),e=e.sibling;else C0(e)}function T0(e){if(h0!==null&&h0.size!==0){var t=h0;if(e.subtreeFlags&18874368)for(e=e.child;e!==null;){if(e.tag!==22||e.memoizedState===null){if(e.tag===30&&e.flags&18874368){var n=e.memoizedProps,r=n.name;if(r!=null&&r!==`auto`){var i=t.get(r);if(i!==void 0){var a=tl(n.default,n.share);if(a!==`none`&&(b0(e,r,a,null,!1)?(a=e.stateNode,i.paired=a,a.paired=i,r4(e,n.onShare)):S0(e.child,!1)),t.delete(r),t.size===0)break}}}T0(e)}e=e.sibling}}}function E0(e){if(e.tag===30){var t=e.memoizedProps,n=Ec(t,e.stateNode),r=h0===null?void 0:h0.get(n),i=tl(t.default,r===void 0?t.exit:t.share);i!==`none`&&(b0(e,n,i,null,!1)?r===void 0?r4(e,t.onExit):(i=e.stateNode,r.paired=i,i.paired=r,h0.delete(n),r4(e,t.onShare)):S0(e.child,!1)),h0!==null&&T0(e)}else if(e.subtreeFlags&33554432)for(e=e.child;e!==null;)E0(e),e=e.sibling;else h0!==null&&T0(e)}function ev(e){for(e=e.child;e!==null;){if(e.tag===30){var t=e.memoizedProps,n=Ec(t,e.stateNode);t=tl(t.default,t.update),e.flags&=-5,t!==`none`&&b0(e,n,t,e.memoizedState=[],!1)}else e.subtreeFlags&33554432&&ev(e);e=e.sibling}}function tv(e){if(e.subtreeFlags&18874368)for(e=e.child;e!==null;){if(e.tag!==22||e.memoizedState===null){if(e.tag===30&&e.flags&18874368){var t=e.stateNode;t.paired!==null&&(t.paired=null,S0(e.child,!1))}tv(e)}e=e.sibling}}function nv(e){if(e.tag===30)e.stateNode.paired=null,S0(e.child,!1),tv(e);else if(e.subtreeFlags&33554432)for(e=e.child;e!==null;)nv(e),e=e.sibling;else tv(e)}function rv(e){for(e=e.child;e!==null;)e.tag===30?S0(e.child,!1):e.subtreeFlags&33554432&&rv(e),e=e.sibling}function iv(e,t,n,r,i,a,o){for(var s=!1;t!==null;){if(t.tag===5){var c=t.stateNode;if(a!==null&&y0<a.length){var l=a[y0],u=xb(c);(l.view||u.view)&&(s=!0);var d;if(d=!(e.flags&4)){if(u.clip)d=!0;else{d=l.rect;var f=u.rect;d=d.y!==f.y||d.x!==f.x||d.height!==f.height||d.width!==f.width}}d&&(e.flags|=4),u.abs?u=!l.abs:(l=l.rect,u=u.rect,u=l.height!==u.height||l.width!==u.width),u&&(e.flags|=32)}else e.flags|=32;e.flags&4&&vb(c,y0===0?n:n+`_`+y0,i),s&&e.flags&4||(_0===null&&(_0=[]),_0.push(c,y0===0?r:r+`_`+y0,t.memoizedProps)),y0++}else(t.tag!==22||t.memoizedState===null)&&(t.tag===30&&o?e.flags|=t.flags&32:iv(e,t.child,n,r,i,a,o)&&(s=!0));t=t.sibling}return s}function av(e,t){for(e=e.child;e!==null;){if(e.tag===30){var n=e.memoizedProps,r=e.stateNode,i=Ec(n,r),a=tl(n.default,n.update);if(t){r=r.clones;var o=r===null?null:r.map(Sb)}else o=e.memoizedState,e.memoizedState=null;r=e;var s=e.child;y0=0,i=iv(r,s,i,i,a,o,!1),e.flags&4&&i&&(t||r4(e,n.onUpdate))}else e.subtreeFlags&33554432&&av(e,t);e=e.sibling}}var B=!1,V=!1,ov=!1,sv=!1,cv=typeof WeakSet==`function`?WeakSet:Set,H=null,lv=!1,uv=!1,dv=!1,fv=!1;function pv(e,t,n){if(e=e.containerInfo,tb=T5,e=nc(e),rc(e)){if(`selectionStart`in e)var r={start:e.selectionStart,end:e.selectionEnd};else e:{r=(r=e.ownerDocument)&&r.defaultView||window;var i=r.getSelection&&r.getSelection();if(i&&i.rangeCount!==0){r=i.anchorNode;var a=i.anchorOffset,o=i.focusNode;i=i.focusOffset;try{r.nodeType,o.nodeType}catch{r=null;break e}var s=0,c=-1,l=-1,u=0,d=0,f=e,p=null;t:for(;;){for(var m;f!==r||a!==0&&f.nodeType!==3||(c=s+a),f!==o||i!==0&&f.nodeType!==3||(l=s+i),f.nodeType===3&&(s+=f.nodeValue.length),(m=f.firstChild)!==null;)p=f,f=m;for(;;){if(f===e)break t;if(p===r&&++u===a&&(c=s),p===o&&++d===i&&(l=s),(m=f.nextSibling)!==null)break;f=p,p=f.parentNode}f=m}r=c===-1||l===-1?null:{start:c,end:l}}else r=null}r||={start:0,end:0}}else r=null;for(nb={focusedElem:e,selectionRange:r},T5=!1,n=(n&335544064)===n,H=t,t=n?9270:1024;H!==null;){if(e=H,n&&(r=e.deletions)!==null)for(a=0;a<r.length;a++)n&&E0(r[a]);if(e.alternate===null&&e.flags&2)n&&g0(e),mv(n);else{if(e.tag===22){if(r=e.alternate,e.memoizedState!==null){r!==null&&r.memoizedState===null&&n&&E0(r),mv(n);continue}if(r!==null&&r.memoizedState!==null){n&&g0(e),mv(n);continue}}r=e.child,(e.subtreeFlags&t)!==0&&r!==null?(r.return=e,H=r):(n&&ev(e),mv(n))}}h0=null}function mv(e){for(;H!==null;){var t=H,n=e,r=t.alternate,i=t.flags;switch(t.tag){case 0:case 11:case 15:break;case 1:if(i&1024&&r!==null){n=void 0,i=r.memoizedProps,r=r.memoizedState;var a=t.stateNode;try{var o=Eg(t.type,i);n=a.getSnapshotBeforeUpdate(o,r),a.__reactInternalSnapshotBeforeUpdate=n}catch(e){Z(t,t.return,e)}}break;case 3:if(i&1024){if(r=t.stateNode.containerInfo,(n=r.nodeType)===9)S8(r);else if(n===1)switch(r.nodeName){case`HEAD`:case`HTML`:case`BODY`:S8(r);break;default:r.textContent=``}}break;case 5:case 26:case 27:case 6:case 4:case 17:break;case 30:n&&r!==null&&(n=Ec(r.memoizedProps,r.stateNode),i=t.memoizedProps,(i=tl(i.default,i.update))!==`none`&&b0(r,n,i,r.memoizedState=[],!0));break;default:if(i&1024)throw Error(s(163))}if((r=t.sibling)!==null){r.return=t.return,H=r;break}H=t.return}}function hv(e,t,n){var r=n.flags;switch(n.tag){case 0:case 11:case 15:sy(e,n),r&4&&C1(5,n);break;case 1:if(sy(e,n),r&4){if(e=n.stateNode,t===null)try{e.componentDidMount()}catch(e){Z(n,n.return,e)}else{var i=Eg(n.type,t.memoizedProps);t=t.memoizedState;try{e.componentDidUpdate(i,t,e.__reactInternalSnapshotBeforeUpdate)}catch(e){Z(n,n.return,e)}}}r&64&&T1(n),r&512&&e0(n,n.return);break;case 3:if(sy(e,n),r&64&&(e=n.updateQueue)!==null){if(t=null,n.child!==null)switch(n.child.tag){case 27:case 5:case 1:t=n.child.stateNode}try{ip(e,t)}catch(e){Z(n,n.return,e)}}break;case 27:t===null&&r&4&&p0(n);case 26:case 5:sy(e,n),t===null&&r&4&&s0(n),r&512&&e0(n,n.return);break;case 12:sy(e,n);break;case 31:sy(e,n),r&4&&Cv(e,n);break;case 13:sy(e,n),r&4&&wv(e,n),r&64&&(e=n.memoizedState)!==null&&(e=e.dehydrated)!==null&&(n=p3.bind(null,n),tx(e,n));break;case 22:if(!(r=n.memoizedState!==null||B)){var a=t!==null&&t.memoizedState!==null||V;t=B,i=V,B=r,(V=a)&&!i?(r=2,n.subtreeFlags&8772&&(r|=1),ly(e,n,r)):sy(e,n),B=t,V=i}break;case 30:sy(e,n),r&512&&e0(n,n.return);break;case 7:r&512&&e0(n,n.return);default:sy(e,n)}}function gv(e,t){for(e=e.child;e!==null;)_v(e,t),e=e.sibling}function _v(e,t){switch(e.tag){case 5:case 26:try{var n=e.stateNode;if(t){var r=n.style;typeof r.setProperty==`function`?r.setProperty(`display`,`none`,`important`):r.display=`none`}else{var i=e.stateNode,a=e.memoizedProps.style,o=a!=null&&a.hasOwnProperty(`display`)?a.display:null;i.style.display=o==null||typeof o==`boolean`?``:(``+o).trim()}}catch(t){Z(e,e.return,t)}vv(e,t);break;case 6:try{e.stateNode.nodeValue=t?``:e.memoizedProps,O=!0}catch(t){Z(e,e.return,t)}break;case 18:try{var s=e.stateNode;t?_b(s,!0):_b(e.stateNode,!1)}catch(t){Z(e,e.return,t)}break;case 22:case 23:e.memoizedState===null&&gv(e,t);break;default:gv(e,t)}}function vv(e,t){if(e.subtreeFlags&67108864)for(e=e.child;e!==null;){e:{var n=e,r=t;switch(n.tag){case 4:_v(n,r);break e;case 22:n.memoizedState===null&&vv(n,r);break e;default:vv(n,r)}}e=e.sibling}}function yv(e){var t=e.alternate;t!==null&&(e.alternate=null,yv(t)),e.child=null,e.deletions=null,e.sibling=null,e.tag===5&&(t=e.stateNode)!==null&&mr(t),e.stateNode=null,e.return=null,e.dependencies=null,e.memoizedProps=null,e.memoizedState=null,e.pendingProps=null,e.stateNode=null,e.updateQueue=null}var U=null,bv=!1;function xv(e,t,n){for(n=n.child;n!==null;)Sv(e,t,n),n=n.sibling}function Sv(e,t,n){if(sn&&typeof sn.onCommitFiberUnmount==`function`)try{sn.onCommitFiberUnmount(on,n)}catch{}switch(n.tag){case 26:V||t0(n,t),xv(e,t,n),n.memoizedState?n.memoizedState.count--:n.stateNode&&!V&&(n=n.stateNode).parentNode.removeChild(n);break;case 27:V||t0(n,t),i0(n);var r=U,i=bv;hb(n.type)&&(U=n.stateNode,bv=!1),xv(e,t,n),cx(n.stateNode,n.type,n.memoizedProps),U=r,bv=i;break;case 5:V||t0(n,t),i0(n);case 6:if(n.tag===6&&i0(n),r=U,i=bv,U=null,xv(e,t,n),U=r,bv=i,U!==null){if(bv)try{(U.nodeType===9?U.body:U.nodeName===`HTML`?U.ownerDocument.body:U).removeChild(n.stateNode),O=!0}catch(e){Z(n,t,e)}else try{U.removeChild(n.stateNode),O=!0}catch(e){Z(n,t,e)}}break;case 18:U!==null&&(bv?(e=U,gb(e.nodeType===9?e.body:e.nodeName===`HTML`?e.ownerDocument.body:e,n.stateNode),w7(e)):gb(U,n.stateNode));break;case 4:r=U,i=bv,U=n.stateNode.containerInfo,bv=!0,xv(e,t,n),U=r,bv=i;break;case 0:case 11:case 14:case 15:w1(2,n,t),V||w1(4,n,t),xv(e,t,n);break;case 1:V||(t0(n,t),typeof(r=n.stateNode).componentWillUnmount==`function`&&E1(n,t,r)),xv(e,t,n);break;case 21:xv(e,t,n);break;case 22:V=(r=V)||n.memoizedState!==null,xv(e,t,n),V=r;break;case 30:t0(n,t),xv(e,t,n);break;case 7:V||t0(n,t),xv(e,t,n);break;default:xv(e,t,n)}}function Cv(e,t){if(t.memoizedState===null&&(e=t.alternate)!==null&&(e=e.memoizedState)!==null){e=e.dehydrated;try{w7(e)}catch(e){Z(t,t.return,e)}}}function wv(e,t){if(t.memoizedState===null&&(e=t.alternate)!==null&&(e=e.memoizedState)!==null&&(e=e.dehydrated)!==null)try{w7(e)}catch(e){Z(t,t.return,e)}}function Tv(e){switch(e.tag){case 31:case 13:case 19:var t=e.stateNode;return t===null&&(t=e.stateNode=new cv),t;case 22:return e=e.stateNode,(t=e._retryCache)===null&&(t=e._retryCache=new cv),t;default:throw Error(s(435,e.tag))}}function Ev(e,t){var n=Tv(e);t.forEach(function(t){if(!n.has(t)){n.add(t);var r=m3.bind(null,e,t);t.then(r,r)}})}function ey(e,t,n){var r=t.deletions;if(r!==null)for(var i=0;i<r.length;i++){var a=r[i],o=e,c=t,l=c;e:for(;l!==null;){switch(l.tag){case 27:if(hb(l.type)){U=l.stateNode,bv=!1;break e}break;case 5:U=l.stateNode,bv=!1;break e;case 3:case 4:U=l.stateNode.containerInfo,bv=!0;break e}l=l.return}if(U===null)throw Error(s(160));Sv(o,c,a),U=null,bv=!1,(o=a.alternate)!==null&&(o.return=null),a.return=null}if(t.subtreeFlags&13886)for(t=t.child;t!==null;)ny(t,e,n),t=t.sibling}var ty=null;function ny(e,t,n){var r=e.alternate,i=e.flags;switch(e.tag){case 0:case 11:case 14:case 15:if(i&4&&(r=e.updateQueue,(r=r===null?null:r.events)!==null))for(var a=0;a<r.length;a++){var o=r[a];o.ref.impl=o.nextImpl}ey(t,e,n),ry(e),i&4&&(w1(3,e,e.return),C1(3,e),w1(5,e,e.return));break;case 1:ey(t,e,n),ry(e),i&512&&(V||r===null||t0(r,r.return)),i&64&&B&&(e=e.updateQueue)!==null&&(t=e.callbacks)!==null&&(n=e.shared.hiddenCallbacks,e.shared.hiddenCallbacks=n===null?t:n.concat(t));break;case 26:if(a=ty,ey(t,e,n),ry(e),i&512&&(V||r===null||t0(r,r.return)),i&4){if(i=r===null?null:r.memoizedState,n=e.memoizedState,r===null){if(n===null){if(e.stateNode===null){if(B)e.stateNode=ob(e.type,e.memoizedProps,t.containerInfo,e);else{e:{t=e.type,n=e.memoizedProps,i=a.ownerDocument||a;t:switch(t){case`title`:(!(r=i.getElementsByTagName(`title`)[0])||r[fr]||r[ar]||r.namespaceURI===`http://www.w3.org/2000/svg`||r.hasAttribute(`itemprop`))&&(r=i.createElement(t),i.head.insertBefore(r,i.querySelector(`head > title`))),C6(r,t,n),r[ar]=e,yr(r),t=r;break e;case`link`:if(a=t5(`link`,`href`,i).get(t+(n.href||``))){for(o=0;o<a.length;o++)if((r=a[o]).getAttribute(`href`)===(n.href==null||n.href===``?null:n.href)&&r.getAttribute(`rel`)===(n.rel==null?null:n.rel)&&r.getAttribute(`title`)===(n.title==null?null:n.title)&&r.getAttribute(`crossorigin`)===(n.crossOrigin==null?null:n.crossOrigin)){a.splice(o,1);break t}}r=i.createElement(t),C6(r,t,n),i.head.appendChild(r);break;case`meta`:if(a=t5(`meta`,`content`,i).get(t+(n.content||``))){for(o=0;o<a.length;o++)if((r=a[o]).getAttribute(`content`)===(n.content==null?null:``+n.content)&&r.getAttribute(`name`)===(n.name==null?null:n.name)&&r.getAttribute(`property`)===(n.property==null?null:n.property)&&r.getAttribute(`http-equiv`)===(n.httpEquiv==null?null:n.httpEquiv)&&r.getAttribute(`charset`)===(n.charSet==null?null:n.charSet)){a.splice(o,1);break t}}r=i.createElement(t),C6(r,t,n),i.head.appendChild(r);break;default:throw Error(s(468,t))}r[ar]=e,yr(r),t=r}e.stateNode=t}}else B||n5(a,e.type,e.stateNode)}else e.stateNode=Cx(a,n,e.memoizedProps)}else i===n?n===null&&e.stateNode!==null&&c0(e,e.memoizedProps,r.memoizedProps):(i===null?(t=r.stateNode)===null||V||t.parentNode.removeChild(t):i.count--,n===null?B||n5(a,e.type,e.stateNode):Cx(a,n,e.memoizedProps))}break;case 27:ey(t,e,n),ry(e),i&512&&(V||r===null||t0(r,r.return)),r!==null&&i&4&&c0(e,e.memoizedProps,r.memoizedProps);break;case 5:if(a=ov,ov=!1,ey(t,e,n),ov=a,ry(e),i&512&&(V||r===null||t0(r,r.return)),e.flags&32){t=e.stateNode;try{yi(t,``),O=!0}catch(t){Z(e,e.return,t)}}i&4&&e.stateNode!=null&&(t=e.memoizedProps,c0(e,t,r===null?t:r.memoizedProps)),i&1024&&(sv=!0);break;case 6:if(ey(t,e,n),ry(e),i&4){if(e.stateNode===null)throw Error(s(162));t=e.memoizedProps,n=e.stateNode;try{n.nodeValue=t,O=!0}catch(t){Z(e,e.return,t)}}break;case 3:if(O=!1,e5=null,a=ty,ty=fx(t.containerInfo),ey(t,e,n),ty=a,ry(e),i&4&&r!==null&&r.memoizedState.isDehydrated)try{w7(t.containerInfo)}catch(t){Z(e,e.return,t)}sv&&(sv=!1,iy(e)),O=!1;break;case 4:i=ov,ov=B,r=ni(),a=ty,ty=fx(e.stateNode.containerInfo),ey(t,e,n),ry(e),ty=a,O&&uv&&(dv=!0),O=r,ov=i;break;case 12:ey(t,e,n),ry(e);break;case 31:ey(t,e,n),ry(e),i&4&&(t=e.updateQueue)!==null&&(e.updateQueue=null,Ev(e,t));break;case 13:ey(t,e,n),ry(e),e.child.flags&8192&&e.memoizedState!==null!=(r!==null&&r.memoizedState!==null)&&(f2=Ct()),i&4&&(t=e.updateQueue)!==null&&(e.updateQueue=null,Ev(e,t));break;case 22:a=e.memoizedState!==null,o=r!==null&&r.memoizedState!==null;var c=B,l=V,u=ov;B=c||a,ov=u||a,V=l||o,ey(t,e,n),V=l,ov=u,B=c,ry(e),i&8192&&(t=e.stateNode,t._visibility=a?t._visibility&-2:t._visibility|1,!a||r===null||o||B||V||(t=o||V,n=B,r=V,B=a||B,V=t,cy(e,2),B=n,V=r),!a&&ov||gv(e,a)),i&4&&(t=e.updateQueue)!==null&&(n=t.retryQueue)!==null&&(t.retryQueue=null,Ev(e,n));break;case 19:ey(t,e,n),ry(e),i&4&&(t=e.updateQueue)!==null&&(e.updateQueue=null,Ev(e,t));break;case 30:i&512&&(V||r===null||t0(r,r.return)),i=ni(),a=uv,o=(n&335544064)===n,c=e.memoizedProps,uv=o&&tl(c.default,c.update)!==`none`,ey(t,e,n),ry(e),o&&r!==null&&O&&(e.flags|=4),uv=a,O=i;break;case 21:break;case 7:i&512&&(V||r===null||t0(r,r.return)),r&&r.stateNode!==null&&(r.stateNode._fragmentFiber=e);default:ey(t,e,n),ry(e)}}function ry(e){var t=e.flags;if(t&2){try{for(var n,r=e.return;r!==null;){if(l0(r)){n=r;break}r=r.return}r=null;for(var i=e.return;i!==null;){if(o0(i)){var a=i.stateNode;r===null?r=[a]:r.push(a)}if(a0(i))break;i=i.return}var o=r;if(n==null)throw Error(s(160));switch(n.tag){case 27:var c=n.stateNode;f0(e,u0(e),c,o);break;case 5:var l=n.stateNode;n.flags&32&&(yi(l,``),n.flags&=-33),f0(e,u0(e),l,o);break;case 3:case 4:var u=n.stateNode.containerInfo;d0(e,u0(e),u,o);break;default:throw Error(s(161))}}catch(t){Z(e,e.return,t)}e.flags&=-3}t&4096&&(e.flags&=-4097)}function iy(e){if(e.subtreeFlags&1024)for(e=e.child;e!==null;){var t=e;iy(t),t.tag===5&&t.flags&1024&&(t=t.stateNode,T5=!0,t.reset(),T5=!1),e=e.sibling}}function ay(e,t){if(t.subtreeFlags&9270)for(t=t.child;t!==null;)oy(t,e),t=t.sibling;else av(t,!1)}function oy(e,t){var n=e.alternate;if(n===null)w0(e,!1);else switch(e.tag){case 3:if(fv=lv=!1,v0(),ay(t,e),!lv&&!dv){if((e=_0)!==null)for(var r=0;r<e.length;r+=3){n=e[r];var i=e[r+1];yb(n,e[r+2]),(n=n.ownerDocument.documentElement)!==null&&n.animate({opacity:[0,0],pointerEvents:[`none`,`none`]},{duration:0,fill:`forwards`,pseudoElement:`::view-transition-group(`+i+`)`})}e=t.containerInfo,(e=e.nodeType===9?e.documentElement:e.ownerDocument.documentElement)!==null&&e.style.viewTransitionName===``&&(e.style.viewTransitionName=`none`,e.animate({opacity:[0,0],pointerEvents:[`none`,`none`]},{duration:0,fill:`forwards`,pseudoElement:`::view-transition-group(root)`}),e.animate({width:[0,0],height:[0,0]},{duration:0,fill:`forwards`,pseudoElement:`::view-transition`})),fv=!0}_0=null;break;case 5:ay(t,e);break;case 4:r=lv,lv=!1,ay(t,e),lv&&(dv=!0),lv=r;break;case 22:e.memoizedState===null&&(n.memoizedState===null?ay(t,e):w0(e,!1));break;case 30:r=lv,i=v0(),lv=!1,ay(t,e),lv&&(e.flags|=4);var a=e.memoizedProps,o=e.stateNode;t=Ec(a,o),o=Ec(n.memoizedProps,o);var s=tl(a.default,a.update);s===`none`?t=!1:(a=n.memoizedState,n.memoizedState=null,n=e.child,y0=0,t=iv(e,n,t,o,s,a,!0),y0!==(a===null?0:a.length)&&(e.flags|=32)),e.flags&4&&t?(r4(e,e.memoizedProps.onUpdate),_0=i):i!==null&&(i.push.apply(i,_0),_0=i),lv=e.flags&32?!0:r;break;default:ay(t,e)}}function sy(e,t){if(t.subtreeFlags&8772)for(t=t.child;t!==null;)hv(e,t.alternate,t),t=t.sibling}function cy(e,t){for(e=e.child;e!==null;){var n=e,r=t;switch(n.tag){case 0:case 11:case 14:case 15:w1(4,n,n.return),cy(n,r);break;case 1:t0(n,n.return);var i=n.stateNode;typeof i.componentWillUnmount==`function`&&E1(n,n.return,i),cy(n,r);break;case 27:r&2&&cx(n.stateNode,n.type,n.memoizedProps);case 5:t0(n,n.return),n.tag!==5&&n.tag!==27||i0(n),cy(n,r);break;case 6:i0(n);break;case 26:t0(n,n.return),i=n.stateNode,n.memoizedState!==null||i===null||V||i.parentNode.removeChild(i),cy(n,r);break;case 22:n.memoizedState===null&&cy(n,r);break;case 30:t0(n,n.return),cy(n,r);break;case 7:t0(n,n.return);default:cy(n,r)}e=e.sibling}}function ly(e,t,n){for(n=t.subtreeFlags&8772?n:n&-2,t=t.child;t!==null;){var r=t.alternate,i=e,a=t,o=a.flags,s=!!(n&1);switch(a.tag){case 0:case 11:case 15:ly(i,a,n),C1(4,a);break;case 1:if(ly(i,a,n),r=a,typeof(i=r.stateNode).componentDidMount==`function`)try{i.componentDidMount()}catch(e){Z(r,r.return,e)}if(r=a,(i=r.updateQueue)!==null){var c=r.stateNode;try{var l=i.shared.hiddenCallbacks;if(l!==null)for(i.shared.hiddenCallbacks=null,i=0;i<l.length;i++)rp(l[i],c)}catch(e){Z(r,r.return,e)}}s&&o&64&&T1(a),e0(a,a.return);break;case 27:n&2&&p0(a);case 5:a.tag!==5&&a.tag!==27||r0(a),ly(i,a,n),s&&r===null&&o&4&&s0(a),e0(a,a.return);break;case 6:r0(a);break;case 26:c=a.stateNode,a.memoizedState!==null||c===null||B||n5(fx(c.ownerDocument),a.type,c),ly(i,a,n),s&&r===null&&o&4&&s0(a),e0(a,a.return);break;case 12:ly(i,a,n);break;case 31:ly(i,a,n),s&&o&4&&Cv(i,a);break;case 13:ly(i,a,n),s&&o&4&&wv(i,a);break;case 22:a.memoizedState===null&&ly(i,a,n),e0(a,a.return);break;case 30:ly(i,a,n),e0(a,a.return);break;case 7:e0(a,a.return);default:ly(i,a,n)}t=t.sibling}}function uy(e,t){var n=null;e!==null&&e.memoizedState!==null&&e.memoizedState.cachePool!==null&&(n=e.memoizedState.cachePool.pool),e=null,t.memoizedState!==null&&t.memoizedState.cachePool!==null&&(e=t.memoizedState.cachePool.pool),e!==n&&(e!=null&&e.refCount++,n!=null&&pd(n))}function dy(e,t){e=null,t.alternate!==null&&(e=t.alternate.memoizedState.cache),(t=t.memoizedState.cache)!==e&&(t.refCount++,e!=null&&pd(e))}function fy(e,t,n,r){var i=(n&335544064)===n;if(t.subtreeFlags&(i?10262:10256))for(t=t.child;t!==null;)py(e,t,n,r),t=t.sibling;else i&&rv(t)}function py(e,t,n,r){var i=(n&335544064)===n;i&&t.alternate===null&&t.return!==null&&t.return.alternate!==null&&nv(t);var a=t.flags;switch(t.tag){case 0:case 11:case 15:fy(e,t,n,r),a&2048&&C1(9,t);break;case 1:fy(e,t,n,r);break;case 3:fy(e,t,n,r),i&&fv&&(e=e.containerInfo,(e=e.nodeType===9?e.body:e.nodeName===`HTML`?e.ownerDocument.body:e).style.viewTransitionName===`root`&&(e.style.viewTransitionName=``),(e=e.ownerDocument.documentElement)!==null&&e.style.viewTransitionName===`none`&&(e.style.viewTransitionName=``)),a&2048&&(a=null,t.alternate!==null&&(a=t.alternate.memoizedState.cache),(t=t.memoizedState.cache)!==a&&(t.refCount++,a!=null&&pd(a)));break;case 12:if(a&2048){fy(e,t,n,r),a=t.stateNode;try{var o=t.memoizedProps,s=o.id,c=o.onPostCommit;typeof c==`function`&&c(s,t.alternate===null?`mount`:`update`,a.passiveEffectDuration,-0)}catch(e){Z(t,t.return,e)}}else fy(e,t,n,r);break;case 31:case 13:fy(e,t,n,r);break;case 23:break;case 22:o=t.stateNode,s=t.alternate,t.memoizedState===null?(i&&s!==null&&s.memoizedState!==null&&nv(t),o._visibility&2?fy(e,t,n,r):(o._visibility|=2,my(e,t,n,r,!!(t.subtreeFlags&10256)||!1))):(i&&s!==null&&s.memoizedState===null&&nv(s),o._visibility&2?fy(e,t,n,r):hy(e,t)),a&2048&&uy(s,t);break;case 24:fy(e,t,n,r),a&2048&&dy(t.alternate,t);break;case 30:i&&(a=t.alternate)!==null&&(S0(a.child,!0),S0(t.child,!0)),fy(e,t,n,r);break;default:fy(e,t,n,r)}}function my(e,t,n,r,i){for(i&&=!!(t.subtreeFlags&10256)||!1,t=t.child;t!==null;){var a=e,o=t,s=n,c=r,l=o.flags;switch(o.tag){case 0:case 11:case 15:my(a,o,s,c,i),C1(8,o);break;case 23:break;case 22:var u=o.stateNode;o.memoizedState===null?(u._visibility|=2,my(a,o,s,c,i)):u._visibility&2?my(a,o,s,c,i):hy(a,o),i&&l&2048&&uy(o.alternate,o);break;case 24:my(a,o,s,c,i),i&&l&2048&&dy(o.alternate,o);break;default:my(a,o,s,c,i)}t=t.sibling}}function hy(e,t){if(t.subtreeFlags&10256)for(t=t.child;t!==null;){var n=e,r=t,i=r.flags;switch(r.tag){case 22:hy(n,r),i&2048&&uy(r.alternate,r);break;case 24:hy(n,r),i&2048&&dy(r.alternate,r);break;default:hy(n,r)}t=t.sibling}}var gy=8192;function _y(e,t,n){if(e.subtreeFlags&gy)for(e=e.child;e!==null;)vy(e,t,n),e=e.sibling}function vy(e,t,n){switch(e.tag){case 26:_y(e,t,n),e.flags&gy&&(e.memoizedState===null?(e=e.stateNode,(t&335544128)===t&&s5(n,e)):c5(n,ty,e.memoizedState,e.memoizedProps));break;case 5:_y(e,t,n),e.flags&gy&&(e=e.stateNode,(t&335544128)===t&&s5(n,e));break;case 3:case 4:var r=ty;ty=fx(e.stateNode.containerInfo),_y(e,t,n),ty=r;break;case 22:e.memoizedState===null&&((r=e.alternate)!==null&&r.memoizedState!==null?(r=gy,gy=16777216,_y(e,t,n),gy=r):_y(e,t,n));break;case 30:if((e.flags&gy)!==0&&(r=e.memoizedProps.name)!=null&&r!==`auto`){var i=e.stateNode;i.paired=null,h0===null&&(h0=new Map),h0.set(r,i)}_y(e,t,n);break;default:_y(e,t,n)}}function yy(e){var t=e.alternate;if(t!==null&&(e=t.child)!==null){t.child=null;do t=e.sibling,e.sibling=null,e=t;while(e!==null)}}function by(e){var t=e.deletions;if(e.flags&16){if(t!==null)for(var n=0;n<t.length;n++){var r=t[n];H=r,Cy(r,e)}yy(e)}if(e.subtreeFlags&10256)for(e=e.child;e!==null;)xy(e),e=e.sibling}function xy(e){switch(e.tag){case 0:case 11:case 15:by(e),e.flags&2048&&w1(9,e,e.return);break;case 3:case 12:by(e);break;case 22:var t=e.stateNode;e.memoizedState!==null&&t._visibility&2&&(e.return===null||e.return.tag!==13)?(t._visibility&=-3,Sy(e)):by(e);break;default:by(e)}}function Sy(e){var t=e.deletions;if(e.flags&16){if(t!==null)for(var n=0;n<t.length;n++){var r=t[n];H=r,Cy(r,e)}yy(e)}for(e=e.child;e!==null;){switch((t=e).tag){case 0:case 11:case 15:w1(8,t,t.return),Sy(t);break;case 22:(n=t.stateNode)._visibility&2&&(n._visibility&=-3,Sy(t));break;default:Sy(t)}e=e.sibling}}function Cy(e,t){for(;H!==null;){var n=H;switch(n.tag){case 0:case 11:case 15:w1(8,n,t);break;case 23:case 22:if(n.memoizedState!==null&&n.memoizedState.cachePool!==null){var r=n.memoizedState.cachePool.pool;r!=null&&r.refCount++}break;case 24:pd(n.memoizedState.cache)}if((r=n.child)!==null)r.return=n,H=r;else for(n=e;H!==null;){r=H;var i=r.sibling,a=r.return;if(yv(r),r===n){H=null;break}if(i!==null){i.return=a,H=i;break}H=a}}}var wy={getCacheForType:function(e){var t=od(j),n=t.data.get(e);return n===void 0&&(n=e(),t.data.set(e,n)),n},cacheSignal:function(){return od(j).controller.signal}},Ty=typeof WeakMap==`function`?WeakMap:Map,W=0,G=null,K=null,q=0,J=0,Ey=null,e2=!1,t2=!1,n2=!1,r2=0,Y=0,i2=0,a2=0,o2=0,s2=0,c2=0,l2=null,u2=null,d2=!1,f2=0,p2=0,m2=1/0,h2=null,g2=null,X=0,_2=null,v2=null,y2=0,b2=0,x2=null,S2=null,C2=null,w2=null,T2=null,E2=0,e4=null;function t4(){return W&2&&q!==0?q&-q:C.T===null?nr():t6()}function n4(){if(s2===0){if(!(q&536870912)||A){var e=pn;!((pn<<=1)&3932160)&&(pn=262144),s2=e}else s2=536870912}return(e=up.current)!==null&&(e.flags|=32),s2}function r4(e,t){if(t!=null){var n=e.stateNode,r=n.ref;r===null&&(r=n.ref=e8(Ec(e.memoizedProps,n))),w2===null&&(w2=[]),w2.push(t.bind(null,r))}}function i4(e,t,n){(e===G&&(J===2||J===9)||e.cancelPendingCommit!==null)&&(d4(e,0),c4(e,q,s2,!1)),Sn(e,n),W&2&&e===G||(e===G&&(!(W&2)&&(a2|=n),Y===4&&c4(e,q,s2,!1)),x3(e))}function a4(e,t,n){if(W&6)throw Error(s(327));var r=!n&&!(t&127)&&(t&e.expiredLanes)===0||_n(e,t),i=r?y4(e,t):_4(e,t,!0),a=r;do{if(i===0){t2&&!r&&c4(e,t,0,!1);break}if(n=e.current.alternate,a&&!s4(n))i=_4(e,t,!1),a=!1;else{if(i===2){if(a=t,e.errorRecoveryDisabledLanes&a)var o=0;else o=e.pendingLanes&-536870913,o=o===0?o&536870912?536870912:0:o;if(o!==0){t=o;e:{var c=e;i=l2;var l=c.current.memoizedState.isDehydrated;if(l&&(d4(c,o).flags|=256),(o=_4(c,o,!1))!==2&&o!==6){if(n2&&!l){c.errorRecoveryDisabledLanes|=a,a2|=a,i=4;break e}a=u2,u2=i,a!==null&&(u2===null?u2=a:u2.push.apply(u2,a))}i=o}if(a=!1,i!==2)continue}}if(i===1){d4(e,0),c4(e,t,0,!0);break}e:{switch(r=e,a=i){case 0:case 1:throw Error(s(345));case 4:if((t&4194048)!==t&&(t&62914560)!==t)break;case 6:c4(r,t,s2,!e2);break e;case 2:u2=null;break;case 3:case 5:break;default:throw Error(s(329))}if((t&62914560)===t&&(i=f2+300-Ct(),10<i)){if(c4(r,t,s2,!e2),gn(r,0,!0)!==0)break e;y2=t,r.timeoutHandle=lb(o4.bind(null,r,n,u2,h2,d2,t,s2,a2,c2,e2,a,`Throttled`,-0,0),i);break e}o4(r,n,u2,h2,d2,t,s2,a2,c2,e2,a,null,-0,0)}break}}while(1);x3(e)}function o4(e,t,n,r,i,a,o,s,c,l,u,d,f,p){e.timeoutHandle=-1;var m=t.subtreeFlags,h=(a&335544064)===a;d=null,(h||m&8192||(m&16785408)==16785408)&&(d={stylesheets:null,count:0,imgCount:0,imgBytes:0,suspenseyImages:[],waitingForImages:!0,waitingForViewTransition:!1,unsuspend:ea},h0=null,vy(t,a,d),h&&(m=d,h=e.containerInfo,(h=(h.nodeType===9?h:h.ownerDocument).__reactViewTransition)!=null&&(m.count++,m.waitingForViewTransition=!0,m=f5.bind(m),h.finished.then(m,m))),m=(a&62914560)===a?f2-Ct():(a&4194048)===a?p2-Ct():0,(m=u5(d,m))!==null)?(y2=a,e.cancelPendingCommit=m(E4.bind(null,e,t,a,n,r,i,o,s,c,l,u,d,null,f,p)),c4(e,a,o,!l)):E4(e,t,a,n,r,i,o,s,c,l,u,d)}function s4(e){for(var t=e;;){var n=t.tag;if((n===0||n===11||n===15)&&t.flags&16384&&(n=t.updateQueue)!==null&&(n=n.stores)!==null)for(var r=0;r<n.length;r++){var i=n[r],a=i.getSnapshot;i=i.value;try{if(!Cs(a(),i))return!1}catch{return!1}}if(n=t.child,t.subtreeFlags&16384&&n!==null)n.return=t,t=n;else{if(t===e)break;for(;t.sibling===null;){if(t.return===null||t.return===e)return!0;t=t.return}t.sibling.return=t.return,t=t.sibling}}return!0}function c4(e,t,n,r){t=vn(e,t),t&=~o2,t&=~a2,e.suspendedLanes|=t,e.pingedLanes&=~t,r&&(e.warmLanes|=t),r=e.expirationTimes;for(var i=t;0<i;){var a=31-ln(i),o=1<<a;r[a]=-1,i&=~o}n!==0&&wn(e,n,t)}function l4(){return W&6?!0:(S3(0,!1),!1)}function u4(){if(K!==null){if(J===0)var e=K.return;else e=K,Tu=wu=null,lm(e),ff=null,pf=0,e=K;for(;e!==null;)S1(e.alternate,e),e=e.return;K=null}}function d4(e,t){var n=e.timeoutHandle;return n!==-1&&(e.timeoutHandle=-1,ub(n)),(n=e.cancelPendingCommit)!==null&&(e.cancelPendingCommit=null,n()),y2=0,u4(),G=e,K=n=gl(e.current,null),q=t,J=0,Ey=null,e2=!1,t2=_n(e,t),n2=!1,c2=s2=o2=a2=i2=Y=0,u2=l2=null,d2=!1,r2=vn(e,t),ol(),n}function f4(e,t){M=null,C.H=vg,t===tf||t===rf?(t=uf(),J=3):t===nf?(t=uf(),J=4):J=t===l_?8:typeof t==`object`&&t&&typeof t.then==`function`?6:1,Ey=t,K===null&&(Y=1,r_(e,wl(t,e.current)))}function p4(){var e=up.current;return e===null?!0:(q&4194048)===q?dp===null:(q&62914560)===q||q&536870912?e===dp:!1}function m4(){var e=C.H;return C.H=vg,e===null?vg:e}function h4(){var e=C.A;return C.A=wy,e}function g4(){Y=4,e2||(q&4194048)!==q&&up.current!==null||(t2=!0),!(i2&0x7ffffff)&&!(a2&0x7ffffff)||G===null||c4(G,q,s2,!1)}function _4(e,t,n){var r=W;W|=2;var i=m4(),a=h4();(G!==e||q!==t)&&(h2=null,d4(e,t)),t=!1;var o=Y;e:do try{if(J!==0&&K!==null){var s=K,c=Ey;switch(J){case 8:u4(),o=6;break e;case 3:case 2:case 9:case 6:up.current===null&&(t=!0);var l=J;if(J=0,Ey=null,C4(e,s,c,l),n&&t2){o=0;break e}break;default:l=J,J=0,Ey=null,C4(e,s,c,l)}}v4(),o=Y;break}catch(t){f4(e,t)}while(1);return t&&e.shellSuspendCounter++,Tu=wu=null,W=r,C.H=i,C.A=a,K===null&&(G=null,q=0,ol()),o}function v4(){for(;K!==null;)x4(K)}function y4(e,t){var n=W;W|=2;var r=m4(),i=h4();G!==e||q!==t?(h2=null,m2=Ct()+500,d4(e,t)):t2=_n(e,t);e:do try{if(J!==0&&K!==null){t=K;var a=Ey;t:switch(J){case 1:J=0,Ey=null,C4(e,t,a,1);break;case 2:case 9:if(of(a)){J=0,Ey=null,S4(t);break}t=function(){J!==2&&J!==9||G!==e||(J=7),x3(e)},a.then(t,t);break e;case 3:J=7;break e;case 4:J=5;break e;case 7:of(a)?(J=0,Ey=null,S4(t)):(J=0,Ey=null,C4(e,t,a,7));break;case 5:var o=null;switch(K.tag){case 26:o=K.memoizedState;case 5:case 27:var c=K;if(o?a5(o):c.stateNode.complete){J=0,Ey=null;var l=c.sibling;if(l!==null)K=l;else{var u=c.return;u===null?K=null:(K=u,w4(u))}break t}}J=0,Ey=null,C4(e,t,a,5);break;case 6:J=0,Ey=null,C4(e,t,a,6);break;case 8:u4(),Y=6;break e;default:throw Error(s(462))}}b4();break}catch(t){f4(e,t)}while(1);return Tu=wu=null,C.H=r,C.A=i,W=n,K===null?(G=null,q=0,ol(),Y):0}function b4(){for(;K!==null&&!xt();)x4(K)}function x4(e){var t=m1(e.alternate,e,r2);e.memoizedProps=e.pendingProps,t===null?w4(e):K=t}function S4(e){var t=e,n=t.alternate;switch(t.tag){case 15:case 0:t=x_(n,t,t.pendingProps,t.type,void 0,q);break;case 11:t=x_(n,t,t.pendingProps,t.type.render,t.ref,q);break;case 5:lm(t);var r=t;r===fu&&(A?(vu(r),r.tag===5&&r.stateNode!=null&&(k=r.stateNode)):(vu(r),A=!0));default:S1(n,t),t=K=_l(t,r2),t=m1(n,t,r2)}e.memoizedProps=e.pendingProps,t===null?w4(e):K=t}function C4(e,t,n,r){Tu=wu=null,lm(t),ff=null,pf=0;var i=t.return;try{if(c_(e,i,t,n,q)){Y=1,r_(e,wl(n,e.current)),K=null;return}}catch(t){if(i!==null)throw K=i,t;Y=1,r_(e,wl(n,e.current)),K=null;return}t.flags&32768?(A||r===1?e=!0:t2||q&536870912?e=!1:(e2=e=!0,(r===2||r===9||r===3||r===6)&&(r=up.current)!==null&&r.tag===13&&(r.flags|=16384)),T4(t,e)):w4(t)}function w4(e){var t=e;do{if(t.flags&32768){T4(t,e2);return}e=t.return;var n=b1(t.alternate,t,r2);if(n!==null){K=n;return}if((t=t.sibling)!==null){K=t;return}K=t=e}while(t!==null);Y===0&&(Y=5)}function T4(e,t){do{var n=x1(e.alternate,e);if(n!==null){n.flags&=32767,K=n;return}if((n=e.return)!==null&&(n.flags|=32768,n.subtreeFlags=0,n.deletions=null),!t&&(e=e.sibling)!==null){K=e;return}K=e=n}while(e!==null);Y=6,K=null}function E4(e,t,n,r,i,a,o,c,l,u,d,f){e.cancelPendingCommit=null;do s3();while(X!==0);if(W&6)throw Error(s(327));if(t!==null){if(t===e.current)throw Error(s(177));e===G&&(K=G=null,q=0),v2=t,_2=e,y2=n,x2=i,S2=r,e3(e,t,n,o,c,l,f)}}function e3(e,t,n,r,i,a,o){var s=t.lanes|t.childLanes;if(b2=s,s|=al,Cn(e,n,s,r,i,a),w2=null,(n&335544064)===n?(T2=function(e){var t=e.transitionTypes;return e.transitionTypes=null,t}(e),r=10262):(T2=null,r=10256),(t.subtreeFlags&r)!==0||(t.flags&r)!==0?(e.callbackNode=null,e.callbackPriority=0,function(e,t){return yt(e,t)}(en,function(){return c3(),null})):(e.callbackNode=null,e.callbackPriority=0),m0=!1,r=!!(t.flags&13878),t.subtreeFlags&13878||r){r=C.T,C.T=null,i=w.p,w.p=2,a=W,W|=4;try{pv(e,t,n)}finally{W=a,w.p=i,C.T=r}}X=1,m0?C2=Tb(o,e.containerInfo,T2,r3,i3,n3,a3,c3,t3,null,null):(r3(),i3(),a3())}function t3(e){X!==0&&(0,_2.onRecoverableError)(e,{componentStack:null})}function n3(){X===3&&(X=0,oy(v2,_2),X=4)}function r3(){if(X===1){X=0;var e=_2,t=v2,n=y2,r=!!(t.flags&13878);if(t.subtreeFlags&13878||r){r=C.T,C.T=null;var i=w.p;w.p=2;var a=W;W|=4;try{uv=dv=!1,ny(t,e,n),n=nb;var o=nc(e.containerInfo),s=n.focusedElem,c=n.selectionRange;if(o!==s&&s&&s.ownerDocument&&tc(s.ownerDocument.documentElement,s)){if(c!==null&&rc(s)){var l=c.start,u=c.end;if(u===void 0&&(u=l),`selectionStart`in s)s.selectionStart=l,s.selectionEnd=Math.min(u,s.value.length);else{var d=s.ownerDocument||document,f=d&&d.defaultView||window;if(f.getSelection){var p=f.getSelection(),m=s.textContent.length,h=Math.min(c.start,m),g=c.end===void 0?h:Math.min(c.end,m);!p.extend&&h>g&&(o=g,g=h,h=o);var _=ec(s,h),v=ec(s,g);if(_&&v&&(p.rangeCount!==1||p.anchorNode!==_.node||p.anchorOffset!==_.offset||p.focusNode!==v.node||p.focusOffset!==v.offset)){var y=d.createRange();y.setStart(_.node,_.offset),p.removeAllRanges(),h>g?(p.addRange(y),p.extend(v.node,v.offset)):(y.setEnd(v.node,v.offset),p.addRange(y))}}}}for(d=[],p=s;p=p.parentNode;)p.nodeType===1&&d.push({element:p,left:p.scrollLeft,top:p.scrollTop});for(typeof s.focus==`function`&&s.focus(),s=0;s<d.length;s++){var b=d[s];b.element.scrollLeft=b.left,b.element.scrollTop=b.top}}T5=!!tb,nb=tb=null}finally{W=a,w.p=i,C.T=r}}e.current=t,X=2}}function i3(){if(X===2){X=0;var e=_2,t=v2,n=!!(t.flags&8772);if(t.subtreeFlags&8772||n){n=C.T,C.T=null;var r=w.p;w.p=2;var i=W;W|=4;try{hv(e,t.alternate,t)}finally{W=i,w.p=r,C.T=n}}X=3}}function a3(){if(X===4||X===3){X=0;var e=C2;C2=null,St();var t=_2,n=v2,r=y2,i=S2,a=(r&335544064)===r?10262:10256;if((n.subtreeFlags&a)!==0||(n.flags&a)!==0?X=5:(X=0,v2=_2=null,o3(t,t.pendingLanes)),(a=t.pendingLanes)===0&&(g2=null),tr(r),n=n.stateNode,sn&&typeof sn.onCommitFiberRoot==`function`)try{sn.onCommitFiberRoot(on,n,void 0,(n.current.flags&128)==128)}catch{}if(i!==null){n=C.T,a=w.p,w.p=2,C.T=null;try{for(var o=t.onRecoverableError,s=0;s<i.length;s++){var c=i[s];o(c.value,{componentStack:c.stack})}}finally{C.T=n,w.p=a}}if(i=w2,o=T2,T2=null,i!==null&&(w2=null,o===null&&(o=[]),e!==null))for(c=0;c<i.length;c++)(n=(0,i[c])(o))!==void 0&&e.finished.finally(n);y2&3&&s3(),x3(t),a=t.pendingLanes,r&261930&&a&42?t===e4?E2++:(E2=0,e4=t):(E2=0,e4=null),S3(0,!1)}}function o3(e,t){(e.pooledCacheLanes&=t)===0&&(t=e.pooledCache)!=null&&(e.pooledCache=null,pd(t))}function s3(){return C2!==null&&(C2.skipTransition(),C2=null),r3(),i3(),a3(),c3()}function c3(){if(X!==5)return!1;var e=_2,t=b2;b2=0;var n=tr(y2),r=C.T,i=w.p;try{w.p=32>n?32:n,C.T=null,n=x2,x2=null;var a=_2,o=y2;if(X=0,v2=_2=null,y2=0,W&6)throw Error(s(331));var c=W;if(W|=4,xy(a.current),py(a,a.current,o,n),W=c,S3(0,!1),sn&&typeof sn.onPostCommitFiberRoot==`function`)try{sn.onPostCommitFiberRoot(on,a)}catch{}return!0}finally{w.p=i,C.T=r,o3(e,t)}}function l3(e,t,n){t=wl(n,t),t=a_(e.stateNode,t,2),(e=wf(e,t,2))!==null&&(Sn(e,2),x3(e))}function Z(e,t,n){if(e.tag===3)l3(e,e,n);else for(;t!==null;){if(t.tag===3){l3(t,e,n);break}if(t.tag===1){var r=t.stateNode;if(typeof t.type.getDerivedStateFromError==`function`||typeof r.componentDidCatch==`function`&&(g2===null||!g2.has(r))){e=wl(n,e),n=o_(2),(r=wf(t,n,2))!==null&&(s_(n,r,t,e),Sn(r,2),x3(r));break}}t=t.return}}function u3(e,t,n){var r=e.pingCache;if(r===null){r=e.pingCache=new Ty;var i=new Set;r.set(t,i)}else(i=r.get(t))===void 0&&(i=new Set,r.set(t,i));i.has(n)||(n2=!0,i.add(n),e=d3.bind(null,e,t,n),t.then(e,e))}function d3(e,t,n){var r=e.pingCache;r!==null&&r.delete(t),e.pingedLanes|=e.suspendedLanes&n,e.warmLanes&=~n,G===e&&(q&n)===n&&(Y===4||Y===3&&(q&62914560)===q&&300>Ct()-f2?W&2?o2|=n:d4(e,0):o2|=n,c2===q&&(c2=0)),x3(e)}function f3(e,t){t===0&&(t=bn()),(e=ll(e,t))!==null&&(Sn(e,t),x3(e))}function p3(e){var t=e.memoizedState,n=0;t!==null&&(n=t.retryLane),f3(e,n)}function m3(e,t){var n=0;switch(e.tag){case 31:case 13:var r=e.stateNode,i=e.memoizedState;i!==null&&(n=i.retryLane);break;case 19:r=e.stateNode;break;case 22:r=e.stateNode._retryCache;break;default:throw Error(s(314))}r!==null&&r.delete(t),f3(e,n)}var h3=null,g3=null,_3=!1,v3=!1,y3=!1,b3=0;function x3(e){e!==g3&&e.next===null&&(g3===null?h3=g3=e:g3=g3.next=e),v3=!0,_3||(_3=!0,pb(function(){W&6?yt(Tt,C3):w3()}))}function S3(e,t){if(!y3&&v3){y3=!0;do for(var n=!1,r=h3;r!==null;){if(!t){if(e!==0){var i=r.pendingLanes;if(i===0)var a=0;else{var o=r.suspendedLanes,s=r.pingedLanes;a=(1<<31-ln(42|e)+1)-1,a&=i&~(o&~s),a=a&0xc000095?a&0xc000095|1:a?a|2:0}a!==0&&(n=!0,e6(r,a))}else a=q,!((a=gn(r,r===G?a:0,r.cancelPendingCommit!==null||r.timeoutHandle!==-1))&3)||_n(r,a)||(n=!0,e6(r,a))}r=r.next}while(n);y3=!1}}function C3(){w3()}function w3(){v3=_3=!1;var e=0;b3!==0&&function(){var e=window.event;return e&&e.type===`popstate`?e!==cb&&(cb=e,!0):(cb=null,!1)}()&&(e=b3);for(var t=Ct(),n=null,r=h3;r!==null;){var i=r.next,a=T3(r,t);a===0?(r.next=null,n===null?h3=i:n.next=i,i===null&&(g3=n)):(n=r,(e!==0||a&3)&&(v3=!0)),r=i}X!==0&&X!==5||S3(e,!1),b3!==0&&(b3=0)}function T3(e,t){for(var n=e.suspendedLanes,r=e.pingedLanes,i=e.expirationTimes,a=e.pendingLanes&-62914561;0<a;){var o=31-ln(a),s=1<<o,c=i[o];c===-1?((s&n)===0||(s&r)!==0)&&(i[o]=yn(s,t)):c<=t&&(e.expiredLanes|=s),a&=~s}if(t=G,n=q,n=gn(e,e===t?n:0,e.cancelPendingCommit!==null||e.timeoutHandle!==-1),r=e.callbackNode,n===0||e===t&&(J===2||J===9)||e.cancelPendingCommit!==null)return r!==null&&r!==null&&bt(r),e.callbackNode=null,e.callbackPriority=0;if(!(n&3)||_n(e,n)){if((t=n&-n)===e.callbackPriority)return t;switch(r!==null&&bt(r),tr(n)){case 2:case 8:n=Et;break;case 32:n=en;break;case 268435456:n=nn;break;default:n=en}return r=E3.bind(null,e),n=yt(n,r),e.callbackPriority=t,e.callbackNode=n,t}return r!==null&&r!==null&&bt(r),e.callbackPriority=2,e.callbackNode=null,2}function E3(e,t){if(X!==0&&X!==5)return e.callbackNode=null,e.callbackPriority=0,null;var n=e.callbackNode;if(s3()&&e.callbackNode!==n)return null;var r=q;return(r=gn(e,e===G?r:0,e.cancelPendingCommit!==null||e.timeoutHandle!==-1))===0?null:(a4(e,r,t),T3(e,Ct()),e.callbackNode!=null&&e.callbackNode===n?E3.bind(null,e):null)}function e6(e,t){if(s3())return null;a4(e,t,!0)}function t6(){if(b3===0){var e=vd;e===0&&(e=fn,!((fn<<=1)&261888)&&(fn=256)),b3=e}return b3}function n6(e){return e==null||typeof e==`symbol`||typeof e==`boolean`?null:typeof e==`function`?e:Ei(e)}function r6(e,t,n,r,i){if(t===`submit`&&n&&n.stateNode===i){var a=n6((i[or]||null).action),o=r.submitter;o&&(t=(t=o[or]||null)?n6(t.formAction):o.getAttribute(`formAction`))!==null&&(a=t,o=null);var s=new xa(`action`,`action`,null,r,i);e.push({event:s,listeners:[{instance:null,listener:function(){if(r.defaultPrevented){if(b3!==0){var e=new FormData(i,o);ig(n,{pending:!0,data:e,method:i.method,action:a},null,e)}}else typeof a==`function`&&(s.preventDefault(),e=new FormData(i,o),ig(n,{pending:!0,data:e,method:i.method,action:a},a,e))},currentTarget:i}]})}}for(var i6=0;i6<Cc.length;i6++){var a6=Cc[i6];wc(a6.toLowerCase(),`on`+(a6[0].toUpperCase()+a6.slice(1)))}wc(hc,`onAnimationEnd`),wc(gc,`onAnimationIteration`),wc(_c,`onAnimationStart`),wc(`dblclick`,`onDoubleClick`),wc(`focusin`,`onFocus`),wc(`focusout`,`onBlur`),wc(vc,`onTransitionRun`),wc(yc,`onTransitionStart`),wc(bc,`onTransitionCancel`),wc(xc,`onTransitionEnd`),wr(`onMouseEnter`,[`mouseout`,`mouseover`]),wr(`onMouseLeave`,[`mouseout`,`mouseover`]),wr(`onPointerEnter`,[`pointerout`,`pointerover`]),wr(`onPointerLeave`,[`pointerout`,`pointerover`]),Cr(`onChange`,`change click focusin focusout input keydown keyup selectionchange`.split(` `)),Cr(`onSelect`,`focusout contextmenu dragend focusin keydown keyup mousedown mouseup selectionchange`.split(` `)),Cr(`onBeforeInput`,[`compositionend`,`keypress`,`textInput`,`paste`]),Cr(`onCompositionEnd`,`compositionend focusout keydown keypress keyup mousedown`.split(` `)),Cr(`onCompositionStart`,`compositionstart focusout keydown keypress keyup mousedown`.split(` `)),Cr(`onCompositionUpdate`,`compositionupdate focusout keydown keypress keyup mousedown`.split(` `));var o6=`abort canplay canplaythrough durationchange emptied encrypted ended error loadeddata loadedmetadata loadstart pause play playing progress ratechange resize seeked seeking stalled suspend timeupdate volumechange waiting`.split(` `),s6=new Set(`beforetoggle cancel close invalid load scroll scrollend toggle`.split(` `).concat(o6));function c6(e,t){t=!!(t&4);for(var n=0;n<e.length;n++){var r=e[n],i=r.event;r=r.listeners;e:{var a=void 0;if(t)for(var o=r.length-1;0<=o;o--){var s=r[o],c=s.instance,l=s.currentTarget;if(s=s.listener,c!==a&&i.isPropagationStopped())break e;a=s,i.currentTarget=l;try{a(i)}catch(e){nl(e)}i.currentTarget=null,a=c}else for(o=0;o<r.length;o++){if(s=r[o],c=s.instance,l=s.currentTarget,s=s.listener,c!==a&&i.isPropagationStopped())break e;a=s,i.currentTarget=l;try{a(i)}catch(e){nl(e)}i.currentTarget=null,a=c}}}}function Q(e,t){var n=t[cr];n===void 0&&(n=t[cr]=new Set);var r=e+`__bubble`;n.has(r)||(f6(t,e,2,!1),n.add(r))}function l6(e,t,n){var r=0;t&&(r|=4),f6(n,e,r,t)}var u6=`_reactListening`+Math.random().toString(36).slice(2);function d6(e){if(!e[u6]){e[u6]=!0,xr.forEach(function(t){t!==`selectionchange`&&(s6.has(t)||l6(t,!1,e),l6(t,!0,e))});var t=e.nodeType===9?e:e.ownerDocument;t===null||t[u6]||(t[u6]=!0,l6(`selectionchange`,!1,t))}}function f6(e,t,n,r){switch(a7(t)){case 2:var i=E5;break;case 8:i=e7;break;default:i=t7}n=i.bind(null,t,n,e),i=void 0,!ua||t!==`touchstart`&&t!==`touchmove`&&t!==`wheel`||(i=!0),r?i===void 0?e.addEventListener(t,n,!0):e.addEventListener(t,n,{capture:!0,passive:i}):i===void 0?e.addEventListener(t,n,!1):e.addEventListener(t,n,{passive:i})}function p6(e,t,n,r,i){var a=r;if(!(t&1)&&!(t&2)&&r!==null)e:for(;;){if(r===null)return;var o=r.tag;if(o===3||o===4){var s=r.stateNode.containerInfo;if(s===i)break;if(o===4)for(o=r.return;o!==null;){var l=o.tag;if((l===3||l===4)&&o.stateNode.containerInfo===i)return;o=o.return}for(;s!==null;){if((o=hr(s))===null)return;if((l=o.tag)===5||l===6||l===26||l===27){r=a=o;continue e}s=s.parentNode}}r=r.return}sa(function(){var r=a,i=na(n),o=[];e:{var s=Sc.get(e);if(s!==void 0){var l=xa,u=e;switch(e){case`keypress`:if(ga(n)===0)break e;case`keydown`:case`keyup`:l=po;break;case`focusin`:u=`focus`,l=ro;break;case`focusout`:u=`blur`,l=ro;break;case`beforeblur`:case`afterblur`:l=ro;break;case`click`:if(n.button===2)break e;case`auxclick`:case`dblclick`:case`mousedown`:case`mousemove`:case`mouseup`:case`mouseout`:case`mouseover`:case`contextmenu`:l=to;break;case`drag`:case`dragend`:case`dragenter`:case`dragexit`:case`dragleave`:case`dragover`:case`dragstart`:case`drop`:l=no;break;case`touchcancel`:case`touchend`:case`touchmove`:case`touchstart`:l=go;break;case hc:case gc:case _c:l=io;break;case xc:l=_o;break;case`scroll`:case`scrollend`:l=Ca;break;case`wheel`:l=vo;break;case`copy`:case`cut`:case`paste`:l=ao;break;case`gotpointercapture`:case`lostpointercapture`:case`pointercancel`:case`pointerdown`:case`pointermove`:case`pointerout`:case`pointerover`:case`pointerup`:l=mo;break;case`submit`:l=ho;break;case`toggle`:case`beforetoggle`:l=yo}var d=!!(t&4),f=!d&&(e===`scroll`||e===`scrollend`),p=d?s===null?null:s+`Capture`:s;d=[];for(var m=r,h;m!==null;){var g=m;if(h=g.stateNode,(g=g.tag)!==5&&g!==26&&g!==27||h===null||p===null||(g=ca(m,p))!=null&&d.push(m6(m,g,h)),f)break;m=m.return}0<d.length&&(s=new l(s,u,null,n,i),o.push({event:s,listeners:d}))}}if(!(t&7)){e:{if(l=e===`mouseover`||e===`pointerover`,s=e===`mouseout`||e===`pointerout`,l&&n!==ta&&(u=n.relatedTarget||n.fromElement)&&(hr(u)||u[sr]))break e;(s||l)&&(u=i.window===i?i:(l=i.ownerDocument)?l.defaultView||l.parentWindow:window,s?(l=n.relatedTarget||n.toElement,s=r,(l=l?hr(l):null)!==null&&(f=c(l),d=l.tag,l!==f||d!==5&&d!==27&&d!==6)&&(l=null)):(s=null,l=r),s!==l&&(d=to,g=`onMouseLeave`,p=`onMouseEnter`,m=`mouse`,(e===`pointerout`||e===`pointerover`)&&(d=mo,g=`onPointerLeave`,p=`onPointerEnter`,m=`pointer`),f=s==null?u:_r(s),h=l==null?u:_r(l),u=new d(g,m+`leave`,s,n,i),u.target=f,u.relatedTarget=h,g=null,hr(i)===r&&(d=new d(p,m+`enter`,l,n,i),d.target=h,d.relatedTarget=f,g=d),f=g,d=s&&l?re(s,l,g6):null,s!==null&&_6(o,u,s,d,!1),l!==null&&f!==null&&_6(o,f,l,d,!0)))}e:{if(s=r?_r(r):window,(l=s.nodeName&&s.nodeName.toLowerCase())===`select`||l===`input`&&s.type===`file`)var _=fs;else if(os(s)){if(ps)_=Ss;else{_=bs;var v=ys}}else!(l=s.nodeName)||l.toLowerCase()!==`input`||s.type!==`checkbox`&&s.type!==`radio`?r&&Ci(r.elementType)&&(_=fs):_=xs;if(_&&=_(e,r)){ss(o,_,n,i);break e}v&&v(e,s,r)}switch(v=r?_r(r):window,e){case`focusin`:(os(v)||v.contentEditable===`true`)&&(ac=v,oc=r,sc=null);break;case`focusout`:sc=oc=ac=null;break;case`mousedown`:cc=!0;break;case`contextmenu`:case`mouseup`:case`dragend`:cc=!1,lc(o,n,i);break;case`selectionchange`:if(ic)break;case`keydown`:case`keyup`:lc(o,n,i)}var y;if(xo)e:{switch(e){case`compositionstart`:var b=`onCompositionStart`;break e;case`compositionend`:b=`onCompositionEnd`;break e;case`compositionupdate`:b=`onCompositionUpdate`;break e}b=void 0}else ns?es(e,n)&&(b=`onCompositionEnd`):e===`keydown`&&n.keyCode===229&&(b=`onCompositionStart`);b&&(wo&&n.locale!==`ko`&&(ns||b!==`onCompositionStart`?b===`onCompositionEnd`&&ns&&(y=ha()):(fa=i,pa=`value`in fa?fa.value:fa.textContent,ns=!0)),v=h6(r,b),0<v.length&&(b=new oo(b,e,null,n,i),o.push({event:b,listeners:v}),(y||(y=ts(n))!==null)&&(b.data=y))),(y=Co?rs(e,n):is(e,n))&&(b=h6(r,`onBeforeInput`),0<b.length&&(v=new oo(`onBeforeInput`,`beforeinput`,null,n,i),o.push({event:v,listeners:b}),v.data=y)),r6(o,e,r,n,i)}c6(o,t)})}function m6(e,t,n){return{instance:e,listener:t,currentTarget:n}}function h6(e,t){for(var n=t+`Capture`,r=[];e!==null;){var i=e,a=i.stateNode;if((i=i.tag)!==5&&i!==26&&i!==27||a===null||((i=ca(e,n))!=null&&r.unshift(m6(e,i,a)),(i=ca(e,t))!=null&&r.push(m6(e,i,a))),e.tag===3)return r;e=e.return}return[]}function g6(e){if(e===null)return null;do e=e.return;while(e&&e.tag!==5&&e.tag!==27);return e||null}function _6(e,t,n,r,i){for(var a=t._reactName,o=[];n!==null&&n!==r;){var s=n,c=s.alternate,l=s.stateNode;if(s=s.tag,c!==null&&c===r)break;s!==5&&s!==26&&s!==27||l===null||(c=l,i?(l=ca(n,a))!=null&&o.unshift(m6(n,l,c)):i||(l=ca(n,a))!=null&&o.push(m6(n,l,c))),n=n.return}o.length!==0&&e.push({event:t,listeners:o})}var v6=/\\r\\n?/g,y6=/\\u0000|\\uFFFD/g;function b6(e){return(typeof e==`string`?e:``+e).replace(v6,`\n`).replace(y6,``)}function x6(e,t){return t=b6(t),b6(e)===t}function $(e,t,n,r,i,a){switch(n){case`children`:if(typeof r==`string`)t===`body`||t===`textarea`&&r===``||yi(e,r);else if(typeof r==`number`||typeof r==`bigint`)t!==`body`&&yi(e,``+r);else return;break;case`className`:ii(e,`class`,r);break;case`tabIndex`:ii(e,`tabindex`,r);break;case`dir`:case`role`:case`viewBox`:case`width`:case`height`:ii(e,n,r);break;case`style`:Si(e,r,a);return;case`data`:if(t!==`object`){ii(e,`data`,r);break}case`src`:case`href`:if(r===``&&(t!==`a`||n!==`href`)||r==null||typeof r==`function`||typeof r==`symbol`||typeof r==`boolean`){e.removeAttribute(n);break}r=Ei(r),e.setAttribute(n,r);break;case`action`:case`formAction`:if(typeof r==`function`){e.setAttribute(n,`javascript:throw new Error(\'A React form was unexpectedly submitted. If you called form.submit() manually, consider using form.requestSubmit() instead. If you\\\\\'re trying to use event.stopPropagation() in a submit event handler, consider also calling event.preventDefault().\')`);break}if(typeof a==`function`&&(n===`formAction`?(t!==`input`&&$(e,t,`name`,i.name,i,null),$(e,t,`formEncType`,i.formEncType,i,null),$(e,t,`formMethod`,i.formMethod,i,null),$(e,t,`formTarget`,i.formTarget,i,null)):($(e,t,`encType`,i.encType,i,null),$(e,t,`method`,i.method,i,null),$(e,t,`target`,i.target,i,null))),r==null||typeof r==`symbol`||typeof r==`boolean`){e.removeAttribute(n);break}r=Ei(r),e.setAttribute(n,r);break;case`onClick`:r!=null&&(e.onclick=ea);return;case`onScroll`:r!=null&&Q(`scroll`,e);return;case`onScrollEnd`:r!=null&&Q(`scrollend`,e);return;case`dangerouslySetInnerHTML`:if(r!=null){if(typeof r!=`object`||!(`__html`in r))throw Error(s(61));if((n=r.__html)!=null){if(i.children!=null)throw Error(s(60));a?.__html!==n&&(e.innerHTML=n)}}break;case`multiple`:e.multiple=r&&typeof r!=`function`&&typeof r!=`symbol`;break;case`muted`:e.muted=r&&typeof r!=`function`&&typeof r!=`symbol`;break;case`suppressContentEditableWarning`:case`suppressHydrationWarning`:case`defaultValue`:case`defaultChecked`:case`innerHTML`:case`ref`:case`autoFocus`:break;case`xlinkHref`:if(r==null||typeof r==`function`||typeof r==`boolean`||typeof r==`symbol`){e.removeAttribute(`xlink:href`);break}n=Ei(r),e.setAttributeNS(`http://www.w3.org/1999/xlink`,`xlink:href`,n);break;case`contentEditable`:case`spellCheck`:case`draggable`:case`value`:case`autoReverse`:case`externalResourcesRequired`:case`focusable`:case`preserveAlpha`:r!=null&&typeof r!=`function`&&typeof r!=`symbol`?e.setAttribute(n,r):e.removeAttribute(n);break;case`inert`:case`allowFullScreen`:case`async`:case`autoPlay`:case`controls`:case`credentialless`:case`default`:case`defer`:case`disabled`:case`disablePictureInPicture`:case`disableRemotePlayback`:case`formNoValidate`:case`hidden`:case`loop`:case`noModule`:case`noValidate`:case`open`:case`playsInline`:case`readOnly`:case`required`:case`reversed`:case`scoped`:case`seamless`:case`itemScope`:r&&typeof r!=`function`&&typeof r!=`symbol`?e.setAttribute(n,``):e.removeAttribute(n);break;case`capture`:case`download`:!0===r?e.setAttribute(n,``):!1!==r&&r!=null&&typeof r!=`function`&&typeof r!=`symbol`?e.setAttribute(n,r):e.removeAttribute(n);break;case`cols`:case`rows`:case`size`:case`span`:r!=null&&typeof r!=`function`&&typeof r!=`symbol`&&!isNaN(r)&&1<=r?e.setAttribute(n,r):e.removeAttribute(n);break;case`rowSpan`:case`start`:r==null||typeof r==`function`||typeof r==`symbol`||isNaN(r)?e.removeAttribute(n):e.setAttribute(n,r);break;case`popover`:Q(`beforetoggle`,e),Q(`toggle`,e),ri(e,`popover`,r);break;case`xlinkActuate`:ai(e,`http://www.w3.org/1999/xlink`,`xlink:actuate`,r);break;case`xlinkArcrole`:ai(e,`http://www.w3.org/1999/xlink`,`xlink:arcrole`,r);break;case`xlinkRole`:ai(e,`http://www.w3.org/1999/xlink`,`xlink:role`,r);break;case`xlinkShow`:ai(e,`http://www.w3.org/1999/xlink`,`xlink:show`,r);break;case`xlinkTitle`:ai(e,`http://www.w3.org/1999/xlink`,`xlink:title`,r);break;case`xlinkType`:ai(e,`http://www.w3.org/1999/xlink`,`xlink:type`,r);break;case`xmlBase`:ai(e,`http://www.w3.org/XML/1998/namespace`,`xml:base`,r);break;case`xmlLang`:ai(e,`http://www.w3.org/XML/1998/namespace`,`xml:lang`,r);break;case`xmlSpace`:ai(e,`http://www.w3.org/XML/1998/namespace`,`xml:space`,r);break;case`is`:ri(e,`is`,r);break;case`innerText`:case`textContent`:return;default:if(!(2<n.length)||n[0]!==`o`&&n[0]!==`O`||n[1]!==`n`&&n[1]!==`N`)n=wi.get(n)||n,ri(e,n,r);else return}O=!0}function S6(e,t,n,r,i,a){switch(n){case`style`:Si(e,r,a);return;case`dangerouslySetInnerHTML`:if(r!=null){if(typeof r!=`object`||!(`__html`in r))throw Error(s(61));if((n=r.__html)!=null){if(i.children!=null)throw Error(s(60));a?.__html!==n&&(e.innerHTML=n)}}break;case`children`:if(typeof r==`string`)yi(e,r);else if(typeof r==`number`||typeof r==`bigint`)yi(e,``+r);else return;break;case`onScroll`:r!=null&&Q(`scroll`,e);return;case`onScrollEnd`:r!=null&&Q(`scrollend`,e);return;case`onClick`:r!=null&&(e.onclick=ea);return;case`suppressContentEditableWarning`:case`suppressHydrationWarning`:case`innerHTML`:case`ref`:case`innerText`:case`textContent`:return;default:if(!Sr.hasOwnProperty(n))e:{if(n[0]===`o`&&n[1]===`n`&&(i=n.endsWith(`Capture`),a=n.slice(2,i?n.length-7:void 0),t=e[or]||null,typeof(t=t==null?null:t[n])==`function`&&e.removeEventListener(a,t,i),typeof r==`function`)){typeof t!=`function`&&t!==null&&(n in e?e[n]=null:e.hasAttribute(n)&&e.removeAttribute(n)),e.addEventListener(a,r,i);break e}O=!0,n in e?e[n]=r:!0===r?e.setAttribute(n,``):ri(e,n,r)}return}O=!0}function C6(e,t,n){switch(t){case`div`:case`span`:case`svg`:case`path`:case`a`:case`g`:case`p`:case`li`:break;case`img`:Q(`error`,e),Q(`load`,e);var r=!1,i=!1,a;for(a in n)if(n.hasOwnProperty(a)){var o=n[a];if(o!=null)switch(a){case`src`:r=!0;break;case`srcSet`:i=!0;break;case`children`:case`dangerouslySetInnerHTML`:throw Error(s(137,t));default:$(e,t,a,o,n,null)}}i&&$(e,t,`srcSet`,n.srcSet,n,null),r&&$(e,t,`src`,n.src,n,null);return;case`input`:Q(`invalid`,e);var c=a=o=i=null,l=null,u=null;for(r in n)if(n.hasOwnProperty(r)){var d=n[r];if(d!=null)switch(r){case`name`:i=d;break;case`type`:o=d;break;case`checked`:l=d;break;case`defaultChecked`:u=d;break;case`value`:a=d;break;case`defaultValue`:c=d;break;case`children`:case`dangerouslySetInnerHTML`:if(d!=null)throw Error(s(137,t));break;default:$(e,t,r,d,n,null)}}mi(e,a,c,l,u,o,i,!1);return;case`select`:for(i in Q(`invalid`,e),r=o=a=null,n)if(n.hasOwnProperty(i)&&(c=n[i])!=null)switch(i){case`value`:a=c;break;case`defaultValue`:o=c;break;case`multiple`:r=c;default:$(e,t,i,c,n,null)}t=a,n=o,e.multiple=!!r,t==null?n!=null&&gi(e,!!r,n,!0):gi(e,!!r,t,!1);return;case`textarea`:for(o in Q(`invalid`,e),a=i=r=null,n)if(n.hasOwnProperty(o)&&(c=n[o])!=null)switch(o){case`value`:r=c;break;case`defaultValue`:i=c;break;case`children`:a=c;break;case`dangerouslySetInnerHTML`:if(c!=null)throw Error(s(91));break;default:$(e,t,o,c,n,null)}vi(e,r,i,a);return;case`option`:for(l in n)n.hasOwnProperty(l)&&(r=n[l])!=null&&(l===`selected`?e.selected=r&&typeof r!=`function`&&typeof r!=`symbol`:$(e,t,l,r,n,null));return;case`dialog`:Q(`beforetoggle`,e),Q(`toggle`,e),Q(`cancel`,e),Q(`close`,e);break;case`iframe`:case`object`:Q(`load`,e);break;case`video`:case`audio`:for(r=0;r<o6.length;r++)Q(o6[r],e);break;case`image`:Q(`error`,e),Q(`load`,e);break;case`details`:Q(`toggle`,e);break;case`embed`:case`source`:case`link`:Q(`error`,e),Q(`load`,e);case`area`:case`base`:case`br`:case`col`:case`hr`:case`keygen`:case`meta`:case`param`:case`track`:case`wbr`:case`menuitem`:for(u in n)if(n.hasOwnProperty(u)&&(r=n[u])!=null)switch(u){case`children`:case`dangerouslySetInnerHTML`:throw Error(s(137,t));default:$(e,t,u,r,n,null)}return;default:if(Ci(t)){for(d in n)n.hasOwnProperty(d)&&(r=n[d])!==void 0&&S6(e,t,d,r,n,void 0);return}}for(c in n)n.hasOwnProperty(c)&&(r=n[c])!=null&&$(e,t,c,r,n,null)}var w6={};function T6(e,t,n,r){switch(t){case`div`:case`span`:case`svg`:case`path`:case`a`:case`g`:case`p`:case`li`:break;case`input`:var i=null,a=null,o=null,c=null,l=null,u=null,d=null;for(m in n){var f=n[m];if(n.hasOwnProperty(m)&&f!=null)switch(m){case`checked`:case`value`:break;case`defaultValue`:l=f;default:r.hasOwnProperty(m)||$(e,t,m,null,r,f)}}for(var p in r){var m=r[p];if(f=n[p],r.hasOwnProperty(p)&&(m!=null||f!=null))switch(p){case`type`:m!==f&&(O=!0),a=m;break;case`name`:m!==f&&(O=!0),i=m;break;case`checked`:m!==f&&(O=!0),u=m;break;case`defaultChecked`:m!==f&&(O=!0),d=m;break;case`value`:m!==f&&(O=!0),o=m;break;case`defaultValue`:m!==f&&(O=!0),c=m;break;case`children`:case`dangerouslySetInnerHTML`:if(m!=null)throw Error(s(137,t));break;default:m!==f&&$(e,t,p,m,r,f)}}pi(e,o,c,l,u,d,a,i);return;case`select`:for(a in m=o=c=p=null,n)if(l=n[a],n.hasOwnProperty(a)&&l!=null)switch(a){case`value`:break;case`multiple`:m=l;default:r.hasOwnProperty(a)||$(e,t,a,null,r,l)}for(i in r)if(a=r[i],l=n[i],r.hasOwnProperty(i)&&(a!=null||l!=null))switch(i){case`value`:a!==l&&(O=!0),p=a;break;case`defaultValue`:a!==l&&(O=!0),c=a;break;case`multiple`:a!==l&&(O=!0),o=a;default:a!==l&&$(e,t,i,a,r,l)}t=c,n=o,r=m,p==null?!!r!=!!n&&(t==null?gi(e,!!n,n?[]:``,!1):gi(e,!!n,t,!0)):gi(e,!!n,p,!1);return;case`textarea`:for(c in m=p=null,n)if(i=n[c],n.hasOwnProperty(c)&&i!=null&&!r.hasOwnProperty(c))switch(c){case`value`:case`children`:break;default:$(e,t,c,null,r,i)}for(o in r)if(i=r[o],a=n[o],r.hasOwnProperty(o)&&(i!=null||a!=null))switch(o){case`value`:i!==a&&(O=!0),p=i;break;case`defaultValue`:i!==a&&(O=!0),m=i;break;case`children`:break;case`dangerouslySetInnerHTML`:if(i!=null)throw Error(s(91));break;default:i!==a&&$(e,t,o,i,r,a)}_i(e,p,m);return;case`option`:for(var h in n)p=n[h],n.hasOwnProperty(h)&&p!=null&&!r.hasOwnProperty(h)&&(h===`selected`?e.selected=!1:$(e,t,h,null,r,p));for(l in r)p=r[l],m=n[l],r.hasOwnProperty(l)&&p!==m&&(p!=null||m!=null)&&(l===`selected`?(p!==m&&(O=!0),e.selected=p&&typeof p!=`function`&&typeof p!=`symbol`):$(e,t,l,p,r,m));return;case`img`:case`link`:case`area`:case`base`:case`br`:case`col`:case`embed`:case`hr`:case`keygen`:case`meta`:case`param`:case`source`:case`track`:case`wbr`:case`menuitem`:for(var g in n)p=n[g],n.hasOwnProperty(g)&&p!=null&&!r.hasOwnProperty(g)&&$(e,t,g,null,r,p);for(u in r)if(p=r[u],m=n[u],r.hasOwnProperty(u)&&p!==m&&(p!=null||m!=null))switch(u){case`children`:case`dangerouslySetInnerHTML`:if(p!=null)throw Error(s(137,t));break;default:$(e,t,u,p,r,m)}return;default:if(Ci(t)){for(var _ in n)p=n[_],n.hasOwnProperty(_)&&p!==void 0&&!r.hasOwnProperty(_)&&S6(e,t,_,void 0,r,p);for(d in r)p=r[d],m=n[d],!r.hasOwnProperty(d)||p===m||p===void 0&&m===void 0||S6(e,t,d,p,r,m);return}}for(var v in n)p=n[v],n.hasOwnProperty(v)&&p!=null&&!r.hasOwnProperty(v)&&$(e,t,v,null,r,p);for(f in r)p=r[f],m=n[f],!r.hasOwnProperty(f)||p===m||p==null&&m==null||$(e,t,f,p,r,m)}function E6(e){switch(e){case`css`:case`script`:case`font`:case`img`:case`image`:case`input`:case`link`:return!0;default:return!1}}function eb(){if(typeof performance.getEntriesByType==`function`){for(var e=0,t=0,n=performance.getEntriesByType(`resource`),r=0;r<n.length;r++){var i=n[r],a=i.transferSize,o=i.initiatorType,s=i.duration;if(a&&s&&E6(o)){for(o=0,s=i.responseEnd,r+=1;r<n.length;r++){var c=n[r],l=c.startTime;if(l>s)break;var u=c.transferSize,d=c.initiatorType;u&&E6(d)&&(c=c.responseEnd,o+=u*(c<s?1:(s-l)/(c-l)))}if(--r,t+=8*(a+o)/(i.duration/1e3),e++,10<e)break}}if(0<e)return t/e/1e6}return navigator.connection&&typeof(e=navigator.connection.downlink)==`number`?e:5}var tb=null,nb=null;function rb(e){return e.nodeType===9?e:e.ownerDocument}function ib(e){switch(e){case`http://www.w3.org/2000/svg`:return 1;case`http://www.w3.org/1998/Math/MathML`:return 2;default:return 0}}function ab(e,t){if(e===0)switch(t){case`svg`:return 1;case`math`:return 2;default:return 0}return e===1&&t===`foreignObject`?0:e}function ob(e,t,n,r){return n=rb(n).createElement(e),n[ar]=r,n[or]=t,C6(n,e,t),yr(n),n}function sb(e,t){return e===`textarea`||e===`noscript`||typeof t.children==`string`||typeof t.children==`number`||typeof t.children==`bigint`||typeof t.dangerouslySetInnerHTML==`object`&&t.dangerouslySetInnerHTML!==null&&t.dangerouslySetInnerHTML.__html!=null}var cb=null,lb=typeof setTimeout==`function`?setTimeout:void 0,ub=typeof clearTimeout==`function`?clearTimeout:void 0,db=typeof Promise==`function`?Promise:void 0,fb=typeof requestAnimationFrame==`function`?requestAnimationFrame:lb,pb=typeof queueMicrotask==`function`?queueMicrotask:db===void 0?lb:function(e){return db.resolve(null).then(e).catch(mb)};function mb(e){setTimeout(function(){throw e})}function hb(e){return e===`head`}function gb(e,t){var n=t,r=0;do{var i=n.nextSibling;if(e.removeChild(n),i&&i.nodeType===8){if((n=i.data)===`/$`||n===`/&`){if(r===0){e.removeChild(i),w7(t);return}r--}else if(n===`$`||n===`$?`||n===`$~`||n===`$!`||n===`&`)r++;else if(n===`html`)lx(e.ownerDocument.documentElement);else if(n===`head`){n=e.ownerDocument.head,lx(n);for(var a=n.firstChild;a;){var o=a.nextSibling,s=a.nodeName;a[fr]||s===`SCRIPT`||s===`STYLE`||s===`LINK`&&a.rel.toLowerCase()===`stylesheet`||n.removeChild(a),a=o}}else n===`body`&&lx(e.ownerDocument.body)}n=i}while(n);w7(t)}function _b(e,t){var n=e;e=0;do{var r=n.nextSibling;if(n.nodeType===1?t?(n._stashedDisplay=n.style.display,n.style.display=`none`):(n.style.display=n._stashedDisplay||``,n.getAttribute(`style`)===``&&n.removeAttribute(`style`)):n.nodeType===3&&(t?(n._stashedText=n.nodeValue,n.nodeValue=``):n.nodeValue=n._stashedText||``),r&&r.nodeType===8){if((n=r.data)===`/$`){if(e===0)break;e--}else n!==`$`&&n!==`$?`&&n!==`$~`&&n!==`$!`||e++}n=r}while(n)}function vb(e,t,n){if(t=CSS.escape(t)===t?t:`r-`+btoa(t).replace(/=/g,``),e.style.viewTransitionName=t,n!=null&&(e.style.viewTransitionClass=n),(n=getComputedStyle(e)).display===`inline`){if((t=e.getClientRects()).length===1)var r=1;else for(var i=r=0;i<t.length;i++){var a=t[i];0<a.width&&0<a.height&&r++}r===1&&(e=e.style,e.display=t.length===1?`inline-block`:`block`,e.marginTop=`-`+n.paddingTop,e.marginBottom=`-`+n.paddingBottom)}}function yb(e,t){e=e.style,t=t.style;var n=t==null?null:t.hasOwnProperty(`viewTransitionName`)?t.viewTransitionName:t.hasOwnProperty(`view-transition-name`)?t[`view-transition-name`]:null;e.viewTransitionName=n==null||typeof n==`boolean`?``:(``+n).trim(),n=t==null?null:t.hasOwnProperty(`viewTransitionClass`)?t.viewTransitionClass:t.hasOwnProperty(`view-transition-class`)?t[`view-transition-class`]:null,e.viewTransitionClass=n==null||typeof n==`boolean`?``:(``+n).trim(),e.display===`inline-block`&&(t==null?e.display=e.margin=``:(n=t.display,e.display=n==null||typeof n==`boolean`?``:n,(n=t.margin)==null?(n=t.hasOwnProperty(`marginTop`)?t.marginTop:t[`margin-top`],e.marginTop=n==null||typeof n==`boolean`?``:n,t=t.hasOwnProperty(`marginBottom`)?t.marginBottom:t[`margin-bottom`],e.marginBottom=t==null||typeof t==`boolean`?``:t):e.margin=n))}function bb(e,t,n){return n=n.ownerDocument.defaultView,{rect:e,abs:t.position===`absolute`||t.position===`fixed`,clip:t.clipPath!==`none`||t.overflow!==`visible`||t.filter!==`none`||t.mask!==`none`||t.mask!==`none`||t.borderRadius!==`0px`,view:0<=e.bottom&&0<=e.right&&e.top<=n.innerHeight&&e.left<=n.innerWidth}}function xb(e){return bb(e.getBoundingClientRect(),getComputedStyle(e),e)}function Sb(e){var t=e.getBoundingClientRect();t=new DOMRect(t.x+2e4,t.y+2e4,t.width,t.height);var n=getComputedStyle(e);return bb(t,n,e)}function Cb(e){return e.documentElement.clientHeight}function wb(e){this.addEventListener(`load`,e),this.addEventListener(`error`,e)}function Tb(e,t,n,r,i,a,o,s,c){var l=t.nodeType===9?t:t.ownerDocument;try{var u=l.startViewTransition({update:function(){var t=l.defaultView,n=t.navigation&&t.navigation.transition,o=l.fonts.status;r();var s=[];if(o===`loaded`&&(Cb(l),l.fonts.status===`loading`&&s.push(l.fonts.ready)),o=s.length,e!==null)for(var c=e.suspenseyImages,u=0,d=0;d<c.length;d++){var f=c[d];if(!f.complete){var p=f.getBoundingClientRect();if(0<p.bottom&&0<p.right&&p.top<t.innerHeight&&p.left<t.innerWidth){if((u+=o5(f))>l5){s.length=o;break}f=new Promise(wb.bind(f)),s.push(f)}}}if(0<s.length)return t=Promise.race([Promise.all(s),new Promise(function(e){return setTimeout(e,500)})]).then(i,i),(n?Promise.allSettled([n.finished,t]):t).then(a,a);if(i(),n)return n.finished.then(a,a);a()},types:n});l.__reactViewTransition=u;var d=[];return u.ready.then(function(){for(var e=l.documentElement.getAnimations({subtree:!0}),t=0;t<e.length;t++){var n=e[t],r=n.effect,i=r.pseudoElement;if(i!=null&&i.startsWith(`::view-transition`)){d.push(n),n=r.getKeyframes();for(var a=i=void 0,s=!0,c=0;c<n.length;c++){var u=n[c],f=u.width;if(i===void 0)i=f;else if(i!==f){s=!1;break}if(f=u.height,a===void 0)a=f;else if(a!==f){s=!1;break}delete u.width,delete u.height,u.transform===`none`&&delete u.transform}s&&i!==void 0&&a!==void 0&&(r.setKeyframes(n),(s=getComputedStyle(r.target,r.pseudoElement)).width!==i||s.height!==a)&&(s=n[0],s.width=i,s.height=a,s=n[n.length-1],s.width=i,s.height=a,r.setKeyframes(n))}}o()},function(e){l.__reactViewTransition===u&&(l.__reactViewTransition=null);try{if(typeof e==`object`&&e)switch(e.name){case`InvalidStateError`:(e.message===`View transition was skipped because document visibility state is hidden.`||e.message===`Skipping view transition because document visibility state has become hidden.`||e.message===`Skipping view transition because viewport size changed.`||e.message===`Transition was aborted because of invalid state`)&&(e=null)}e!==null&&c(e)}finally{r(),i(),o()}}),u.finished.finally(function(){for(var e=0;e<d.length;e++)d[e].cancel();l.__reactViewTransition===u&&(l.__reactViewTransition=null),s()}),u}catch{return r(),i(),o(),null}}function Eb(e,t){this._scope=document.documentElement,this._selector=`::view-transition-`+e+`(`+t+`)`}Eb.prototype.animate=function(e,t){return t=typeof t==`number`?{duration:t}:S({},t),t.pseudoElement=this._selector,this._scope.animate(e,t)},Eb.prototype.getAnimations=function(){for(var e=this._scope,t=this._selector,n=e.getAnimations({subtree:!0}),r=[],i=0;i<n.length;i++){var a=n[i].effect;a!==null&&a.target===e&&a.pseudoElement===t&&r.push(n[i])}return r},Eb.prototype.getComputedStyle=function(){return getComputedStyle(this._scope,this._selector)};function e8(e){return{name:e,group:new Eb(`group`,e),imagePair:new Eb(`image-pair`,e),old:new Eb(`old`,e),new:new Eb(`new`,e)}}function t8(e){this._fragmentFiber=e,this._observers=this._eventListeners=null}t8.prototype.addEventListener=function(e,t,n){var r=null,i=null;if(!(n!=null&&typeof n!=`boolean`&&(r=n.signal||null)!==null&&r.aborted)){this._eventListeners===null&&(this._eventListeners=[]);var a=this._eventListeners;if(o8(a,e,t,n)===-1){var o=this,s=t;n!=null&&typeof n!=`boolean`&&!0===n.once&&(s=function(r){o.removeEventListener(e,t,n),typeof t==`function`?t.call(this,r):t.handleEvent(r)}),r!==null&&(i=o.removeEventListener.bind(o,e,t,n),r.addEventListener(`abort`,i,{once:!0}),i=r.removeEventListener.bind(r,`abort`,i)),r=i8(n),a.push({type:e,listener:t,optionsOrUseCapture:n,attachedListener:s,cleanup:i}),m(this._fragmentFiber.child,!1,n8,e,s,r)}this._eventListeners=a}};function n8(e,t,n,r){return y(e).addEventListener(t,n,r),!1}t8.prototype.removeEventListener=function(e,t,n){var r=this._eventListeners;if(r!==null&&(t=o8(r,e,t,n))!==-1){var i=r[t];n=i.attachedListener;var a=i.cleanup;i=i8(i.optionsOrUseCapture),m(this._fragmentFiber.child,!1,r8,e,n,i),r.splice(t,1),a!==null&&a()}};function r8(e,t,n,r){return y(e).removeEventListener(t,n,r),!1}function i8(e){return e!=null&&typeof e!=`boolean`&&(!0===e.once||e.signal instanceof AbortSignal)?{capture:e.capture,passive:e.passive}:e}function a8(e){return e==null?`c=0`:typeof e==`boolean`?`c=`+(e?`1`:`0`):`c=`+(e.capture?`1`:`0`)}function o8(e,t,n,r){if(e.length===0)return-1;r=a8(r);for(var i=0;i<e.length;i++){var a=e[i];if(a.type===t&&a.listener===n&&a8(a.optionsOrUseCapture)===r)return i}return-1}t8.prototype.dispatchEvent=function(e){var t=h(this._fragmentFiber);if(t===null)return!0;t=y(t);var n=this._eventListeners;if(n!==null&&0<n.length||!e.bubbles){var r=t.nodeType===9?t.createComment(``):document.createTextNode(``);if(n)for(var i=0;i<n.length;i++){var a=n[i];r.addEventListener(a.type,a.attachedListener,i8(a.optionsOrUseCapture))}if(t.appendChild(r),e=r.dispatchEvent(e),n)for(i=0;i<n.length;i++)a=n[i],r.removeEventListener(a.type,a.attachedListener,i8(a.optionsOrUseCapture));return t.removeChild(r),e}return t.dispatchEvent(e)},t8.prototype.focus=function(e){m(this._fragmentFiber.child,!0,s8,e,void 0,void 0)};function s8(e,t){return e.tag!==6&&(e=y(e),ox(e,t))}t8.prototype.focusLast=function(e){var t=[];m(this._fragmentFiber.child,!0,c8,t,void 0,void 0);for(var n=t.length-1;0<=n&&!s8(t[n],e);n--);};function c8(e,t){return t.push(e),!1}t8.prototype.blur=function(){var e=h(this._fragmentFiber);e!==null&&(e=y(e),(e=rb(e).activeElement)!==null&&m(this._fragmentFiber.child,!1,l8,e,void 0,void 0))};function l8(e,t){return e.tag===6?!1:(e=y(e))===t||e.contains(t)?(t.blur(),!0):!1}t8.prototype.observeUsing=function(e){this._observers===null&&(this._observers=new Set),this._observers.add(e),m(this._fragmentFiber.child,!1,u8,e,void 0,void 0)};function u8(e,t){return e.tag===6||(e=y(e),t.observe(e)),!1}t8.prototype.unobserveUsing=function(e){var t=this._observers;if(t!==null&&t.has(e)){t.delete(e),m(this._fragmentFiber.child,!1,d8,e,void 0,void 0);for(var n=t=0;n<f8.length;n++){var r=f8[n];r.fragmentInstance===this&&r.observer===e?e.unobserve(r.instance):f8[t++]=r}f8.length=t}};function d8(e,t){return e.tag===6||(e=y(e),t.unobserve(e)),!1}var f8=[],p8=!1;function m8(e,t,n){f8.push({fragmentInstance:e,observer:t,instance:n}),p8||(p8=!0,function(e){fb(function(){fb(function(t){return e(t)})})}(function(){p8=!1;var e=f8;f8=[];for(var t=0;t<e.length;t++){var n=e[t];n.observer.unobserve(n.instance)}}))}t8.prototype.getClientRects=function(){var e=[];return m(this._fragmentFiber.child,!1,h8,e,void 0,void 0),e};function h8(e,t){if(e.tag===6){e=e.stateNode;var n=e.ownerDocument.createRange();n.selectNodeContents(e),t.push.apply(t,n.getClientRects())}else e=y(e),t.push.apply(t,e.getClientRects());return!1}t8.prototype.getRootNode=function(e){var t=h(this._fragmentFiber);return t===null?this:y(t).getRootNode(e)},t8.prototype.compareDocumentPosition=function(e){var t=h(this._fragmentFiber);if(t===null)return Node.DOCUMENT_POSITION_DISCONNECTED;var n=[];m(this._fragmentFiber.child,!1,c8,n,void 0,void 0);var r=y(t);if(n.length===0){if(n=r,g(this._fragmentFiber)){e:{for(t=this._fragmentFiber.return;t!==null;){if(t.tag===4){t=t.stateNode.containerInfo;break e}if(t.tag===3||t.tag===5||t.tag===27)break;t=t.return}t=null}t!=null&&(n=t)}t=this._fragmentFiber;var i=r=n.compareDocumentPosition(e);return n===e?i=Node.DOCUMENT_POSITION_CONTAINS:r&Node.DOCUMENT_POSITION_CONTAINED_BY&&((n=_(t)[1])===null?i=Node.DOCUMENT_POSITION_PRECEDING:(e=y(n).compareDocumentPosition(e),i=e===0||e&Node.DOCUMENT_POSITION_FOLLOWING?Node.DOCUMENT_POSITION_FOLLOWING:Node.DOCUMENT_POSITION_PRECEDING)),i|=Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC}t=y(n[0]),i=y(n[n.length-1]);var a=g(this._fragmentFiber)?t.parentElement:r;if(a==null)return Node.DOCUMENT_POSITION_DISCONNECTED;r=a.compareDocumentPosition(t)&Node.DOCUMENT_POSITION_CONTAINED_BY,a=a.compareDocumentPosition(i)&Node.DOCUMENT_POSITION_CONTAINED_BY;var o=t.compareDocumentPosition(e),s=i.compareDocumentPosition(e),c=o&Node.DOCUMENT_POSITION_CONTAINED_BY||s&Node.DOCUMENT_POSITION_CONTAINED_BY;return s=r&&a&&o&Node.DOCUMENT_POSITION_FOLLOWING&&s&Node.DOCUMENT_POSITION_PRECEDING,(t=r&&t===e||a&&i===e||c||s?Node.DOCUMENT_POSITION_CONTAINED_BY:!r&&t===e||!a&&i===e?Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC:o)&Node.DOCUMENT_POSITION_DISCONNECTED||t&Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC||g8(t,this._fragmentFiber,n[0],n[n.length-1],e)?t:Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC};function g8(e,t,n,r,i){var a=hr(i);if(e&Node.DOCUMENT_POSITION_CONTAINED_BY){if(n=!!a)e:{for(;a!==null;){if(a.tag===7&&(a===t||a.alternate===t)){n=!0;break e}a=a.return}n=!1}return n}if(e&Node.DOCUMENT_POSITION_CONTAINS){if(a===null)return a=i.ownerDocument,i===a||i===a.documentElement||i===a.body;e:{for(a=t,t=h(t);a!==null;){if(!(a.tag!==5&&a.tag!==3&&a.tag!==27||a!==t&&a.alternate!==t)){a=!0;break e}a=a.return}a=!1}return a}return e&Node.DOCUMENT_POSITION_PRECEDING?((t=!!a)&&!(t=a===n)&&((t=re(n,a,x))===null?t=!1:(m(t,!0,te,a,n),a=b,b=null,t=a!==null)),t):e&Node.DOCUMENT_POSITION_FOLLOWING?((t=!!a)&&!(t=a===r)&&((t=re(r,a,x))===null?t=!1:(m(t,!0,ne,a,r),a=b,ee=b=null,t=a!==null)),t):!1}function _8(e,t){var n=e.ownerDocument.createRange();n.selectNodeContents(e),e=n.getBoundingClientRect(),window.scrollTo(window.scrollX+e.left,t?window.scrollY+e.top:window.scrollY+e.bottom-window.innerHeight)}t8.prototype.scrollIntoView=function(e){if(typeof e==`object`)throw Error(s(566));var t=[];m(this._fragmentFiber.child,!1,c8,t,void 0,void 0);var n=!1!==e;if(t.length===0){var r=_(this._fragmentFiber);if((r=n?r[1]||r[0]||h(this._fragmentFiber):r[0]||r[1])===null)return;if(r.tag===6){e=y(r),_8(e,n);return}if((r=y(r)).nodeType!==9){if(r.nodeType===11){(n=`host`in r?r.host:null)!==null&&n.scrollIntoView(e);return}r.scrollIntoView(e)}}for(r=n?t.length-1:0;r!==(n?-1:t.length);){var i=t[r];i.tag===6?(i=y(i),_8(i,n)):y(i).scrollIntoView(e),r+=n?-1:1}};function v8(e,t){return e=y(e),y8(e,t),!1}function y8(e,t){e.reactFragments??=new Set,e.reactFragments.add(t)}function b8(e,t){var n=t._eventListeners;if(n!==null)for(var r=0;r<n.length;r++){var i=n[r];e.addEventListener(i.type,i.attachedListener,i8(i.optionsOrUseCapture))}e.nodeType!==3&&((n=t._observers)!==null&&n.forEach(function(n){for(var r=0,i=0;i<f8.length;i++){var a=f8[i];(a.fragmentInstance!==t||a.observer!==n||a.instance!==e)&&(f8[r++]=a)}f8.length=r,n.observe(e)}),y8(e,t))}function x8(e,t){var n=t._eventListeners;if(n!==null)for(var r=0;r<n.length;r++){var i=n[r];e.removeEventListener(i.type,i.attachedListener,i8(i.optionsOrUseCapture))}e.nodeType!==3&&((n=t._observers)!==null&&n.forEach(function(n){typeof n.rootMargin==`string`?m8(t,n,e):n.unobserve(e)}),e.reactFragments!=null&&e.reactFragments.delete(t))}function S8(e){var t=e.firstChild;for(t&&t.nodeType===10&&(t=t.nextSibling);t;){var n=t;switch(t=t.nextSibling,n.nodeName){case`HTML`:case`HEAD`:case`BODY`:S8(n),mr(n);continue;case`SCRIPT`:case`STYLE`:continue;case`LINK`:if(n.rel.toLowerCase()===`stylesheet`)continue}e.removeChild(n)}}function C8(e,t,n,r){for(;e.nodeType===1;){var i=n;if(e.nodeName.toLowerCase()!==t.toLowerCase()){if(!r&&(e.nodeName!==`INPUT`||e.type!==`hidden`))break}else if(!r){if(t===`input`&&e.type===`hidden`){var a=i.name==null?null:``+i.name;if(i.type===`hidden`&&e.getAttribute(`name`)===a)return e}else return e}else if(!e[fr])switch(t){case`meta`:if(!e.hasAttribute(`itemprop`))break;return e;case`link`:if((a=e.getAttribute(`rel`))===`stylesheet`&&e.hasAttribute(`data-precedence`)||a!==i.rel||e.getAttribute(`href`)!==(i.href==null||i.href===``?null:i.href)||e.getAttribute(`crossorigin`)!==(i.crossOrigin==null?null:i.crossOrigin)||e.getAttribute(`title`)!==(i.title==null?null:i.title))break;return e;case`style`:if(e.hasAttribute(`data-precedence`))break;return e;case`script`:if(((a=e.getAttribute(`src`))!==(i.src==null?null:i.src)||e.getAttribute(`type`)!==(i.type==null?null:i.type)||e.getAttribute(`crossorigin`)!==(i.crossOrigin==null?null:i.crossOrigin))&&a&&e.hasAttribute(`async`)&&!e.hasAttribute(`itemprop`))break;return e;default:return e}if((e=nx(e.nextSibling))===null)break}return null}function w8(e,t,n){if(t===``)return null;for(;e.nodeType!==3;)if((e.nodeType!==1||e.nodeName!==`INPUT`||e.type!==`hidden`)&&!n||(e=nx(e.nextSibling))===null)return null;return e}function T8(e,t){for(;e.nodeType!==8;)if((e.nodeType!==1||e.nodeName!==`INPUT`||e.type!==`hidden`)&&!t||(e=nx(e.nextSibling))===null)return null;return e}function E8(e){return e.data===`$?`||e.data===`$~`}function ex(e){return e.data===`$!`||e.data===`$?`&&e.ownerDocument.readyState!==`loading`}function tx(e,t){var n=e.ownerDocument;if(e.data===`$~`)e._reactRetry=t;else if(e.data!==`$?`||n.readyState!==`loading`)t();else{var r=function(){t(),n.removeEventListener(`DOMContentLoaded`,r)};n.addEventListener(`DOMContentLoaded`,r),e._reactRetry=r}}function nx(e){for(;e!=null;e=e.nextSibling){var t=e.nodeType;if(t===1||t===3)break;if(t===8){if((t=e.data)===`$`||t===`$!`||t===`$?`||t===`$~`||t===`&`||t===`F!`||t===`F`)break;if(t===`/$`||t===`/&`)return null}}return e}var rx=null;function ix(e){e=e.nextSibling;for(var t=0;e;){if(e.nodeType===8){var n=e.data;if(n===`/$`||n===`/&`){if(t===0)return nx(e.nextSibling);t--}else n!==`$`&&n!==`$!`&&n!==`$?`&&n!==`$~`&&n!==`&`||t++}e=e.nextSibling}return null}function ax(e){e=e.previousSibling;for(var t=0;e;){if(e.nodeType===8){var n=e.data;if(n===`$`||n===`$!`||n===`$?`||n===`$~`||n===`&`){if(t===0)return e;t--}else n!==`/$`&&n!==`/&`||t++}e=e.previousSibling}return null}function ox(e,t){function n(){r=!0}if(e.ownerDocument.activeElement===e)return!0;var r=!1;try{e.ownerDocument.addEventListener(`focus`,n,!0),(e.focus||HTMLElement.prototype.focus).call(e,t)}finally{e.ownerDocument.removeEventListener(`focus`,n,!0)}return r}function sx(e,t,n){switch(t=rb(n),e){case`html`:if(!(e=t.documentElement))throw Error(s(452));return e;case`head`:if(!(e=t.head))throw Error(s(453));return e;case`body`:if(!(e=t.body))throw Error(s(454));return e;default:throw Error(s(451))}}function cx(e,t,n){for(var r in n){var i=n[r];n.hasOwnProperty(r)&&i!=null&&$(e,t,r,null,w6,i)}n.dangerouslySetInnerHTML!=null&&(e.textContent=``),e.onclick===ea&&(e.onclick=null),mr(e)}function lx(e){for(var t=e.attributes;t.length;)e.removeAttributeNode(t[0]);mr(e)}var ux=new Map,dx=new Set;function fx(e){if(typeof e.getRootNode==`function`){var t=e.getRootNode();if(t.nodeType===9||t.nodeType===11)return t}return e.nodeType===9?e:e.ownerDocument}var px=w.d;w.d={f:function(){var e=px.f(),t=l4();return e||t},r:function(e){var t=gr(e);t!==null&&t.tag===5&&t.type===`form`?og(t):px.r(e)},D:function(e){px.D(e),hx(`dns-prefetch`,e,null)},C:function(e,t){px.C(e,t),hx(`preconnect`,e,t)},L:function(e,t,n){px.L(e,t,n);var r=mx;if(r&&e&&t){var i=`link[rel="preload"][as="`+fi(t)+`"]`;t===`image`&&n&&n.imageSrcSet?(i+=`[imagesrcset="`+fi(n.imageSrcSet)+`"]`,typeof n.imageSizes==`string`&&(i+=`[imagesizes="`+fi(n.imageSizes)+`"]`)):i+=`[href="`+fi(e)+`"]`;var a=i;switch(t){case`style`:a=_x(e);break;case`script`:a=xx(e)}if(!(ux.has(a)||(e=S({rel:`preload`,href:t===`image`&&n&&n.imageSrcSet?void 0:e,as:t},n),ux.set(a,e),r.querySelector(i)!==null||t===`style`&&r.querySelector(vx(a))||t===`script`&&r.querySelector(Sx(a))))){var o=r.createElement(`link`);C6(o,`link`,e),t===`style`&&(o[pr]=!0,o.onload=o.onerror=function(){br(o)}),yr(o),r.head.appendChild(o)}}},m:function(e,t){px.m(e,t);var n=mx;if(n&&e){var r=t&&typeof t.as==`string`?t.as:`script`,i=`link[rel="modulepreload"][as="`+fi(r)+`"][href="`+fi(e)+`"]`,a=i;switch(r){case`audioworklet`:case`paintworklet`:case`serviceworker`:case`sharedworker`:case`worker`:case`script`:a=xx(e)}if(!ux.has(a)&&(e=S({rel:`modulepreload`,href:e},t),ux.set(a,e),n.querySelector(i)===null)){switch(r){case`audioworklet`:case`paintworklet`:case`serviceworker`:case`sharedworker`:case`worker`:case`script`:if(n.querySelector(Sx(a)))return}r=n.createElement(`link`),C6(r,`link`,e),yr(r),n.head.appendChild(r)}}},X:function(e,t){px.X(e,t);var n=mx;if(n&&e){var r=vr(n).hoistableScripts,i=xx(e),a=r.get(i);a||((a=n.querySelector(Sx(i)))||(e=S({src:e,async:!0},t),(t=ux.get(i))&&Ex(e,t),a=n.createElement(`script`),yr(a),C6(a,`link`,e),n.head.appendChild(a)),a={type:`script`,instance:a,count:1,state:null},r.set(i,a))}},S:function(e,t,n){px.S(e,t,n);var r=mx;if(r&&e){var i=vr(r).hoistableStyles,a=_x(e);t||=`default`;var o=i.get(a);if(!o){var s={loading:0,preload:null};if(o=r.querySelector(vx(a)))s.loading=5;else{e=S({rel:`stylesheet`,href:e,"data-precedence":t},n),(n=ux.get(a))&&Tx(e,n);var c=o=r.createElement(`link`);yr(c),C6(c,`link`,e),c._p=new Promise(function(e,t){c.onload=e,c.onerror=t}),c.addEventListener(`load`,function(){s.loading|=1}),c.addEventListener(`error`,function(){s.loading|=2}),s.loading|=4,wx(o,t,r)}o={type:`stylesheet`,instance:o,count:1,state:s},i.set(a,o)}}},M:function(e,t){px.M(e,t);var n=mx;if(n&&e){var r=vr(n).hoistableScripts,i=xx(e),a=r.get(i);a||((a=n.querySelector(Sx(i)))||(e=S({src:e,async:!0,type:`module`},t),(t=ux.get(i))&&Ex(e,t),a=n.createElement(`script`),yr(a),C6(a,`link`,e),n.head.appendChild(a)),a={type:`script`,instance:a,count:1,state:null},r.set(i,a))}}};var mx=typeof document>`u`?null:document;function hx(e,t,n){var r=mx;if(r&&typeof t==`string`&&t){var i=fi(t);i=`link[rel="`+e+`"][href="`+i+`"]`,typeof n==`string`&&(i+=`[crossorigin="`+n+`"]`),dx.has(i)||(dx.add(i),e={rel:e,crossOrigin:n,href:t},r.querySelector(i)===null&&(t=r.createElement(`link`),C6(t,`link`,e),yr(t),r.head.appendChild(t)))}}function gx(e,t,n,r){var i=(i=at.current)?fx(i):null;if(!i)throw Error(s(446));switch(e){case`meta`:case`title`:return null;case`style`:return typeof n.precedence==`string`&&typeof n.href==`string`?(n=_x(n.href),t=vr(i).hoistableStyles,(r=t.get(n))||(r={type:`style`,instance:null,count:0,state:null},t.set(n,r)),r):{type:`void`,instance:null,count:0,state:null};case`link`:if(n.rel===`stylesheet`&&typeof n.href==`string`&&typeof n.precedence==`string`){e=_x(n.href);var a=vr(i).hoistableStyles,o=a.get(e);if(o||(i=i.ownerDocument||i,o={type:`stylesheet`,instance:null,count:0,state:{loading:0,preload:null}},a.set(e,o),(a=i.querySelector(vx(e)))?a._p||(o.instance=a,o.state.loading=5):((a=ux.get(e))||(a={rel:`preload`,as:`style`,href:n.href,crossOrigin:n.crossOrigin,integrity:n.integrity,media:n.media,hrefLang:n.hrefLang,referrerPolicy:n.referrerPolicy},ux.set(e,a)),bx(i,e,a,o.state))),t&&r===null)throw Error(s(528,``));return o}if(t&&r!==null)throw Error(s(529,``));return null;case`script`:return t=n.async,typeof(n=n.src)==`string`&&t&&typeof t!=`function`&&typeof t!=`symbol`?(n=xx(n),t=vr(i).hoistableScripts,(r=t.get(n))||(r={type:`script`,instance:null,count:0,state:null},t.set(n,r)),r):{type:`void`,instance:null,count:0,state:null};default:throw Error(s(444,e))}}function _x(e){return`href="`+fi(e)+`"`}function vx(e){return`link[rel="stylesheet"][`+e+`]`}function yx(e){return S({},e,{"data-precedence":e.precedence,precedence:null})}function bx(e,t,n,r){if(t=e.querySelector(`link[rel="preload"][as="style"][`+t+`]`)){if(!0!==t[pr]){r.loading=1;return}}else t=e.createElement(`link`),t[pr]=!0,t.onload=t.onerror=br.bind(null,t),C6(t,`link`,n),yr(t),e.head.appendChild(t);r.preload=t,t.addEventListener(`load`,function(){return r.loading|=1}),t.addEventListener(`error`,function(){return r.loading|=2})}function xx(e){return`[src="`+fi(e)+`"]`}function Sx(e){return`script[async]`+e}function Cx(e,t,n){if(t.count++,t.instance===null)switch(t.type){case`style`:var r=e.querySelector(`style[data-href~="`+fi(n.href)+`"]`);if(r)return t.instance=r,yr(r),r;var i=S({},n,{"data-href":n.href,"data-precedence":n.precedence,href:null,precedence:null});return r=(e.ownerDocument||e).createElement(`style`),yr(r),C6(r,`style`,i),wx(r,n.precedence,e),t.instance=r;case`stylesheet`:i=_x(n.href);var a=e.querySelector(vx(i));if(a)return t.state.loading|=4,t.instance=a,yr(a),a;r=yx(n),(i=ux.get(i))&&Tx(r,i),a=(e.ownerDocument||e).createElement(`link`),yr(a);var o=a;return o._p=new Promise(function(e,t){o.onload=e,o.onerror=t}),C6(a,`link`,r),t.state.loading|=4,wx(a,n.precedence,e),t.instance=a;case`script`:return a=xx(n.src),(i=e.querySelector(Sx(a)))?(t.instance=i,yr(i),i):(r=n,(i=ux.get(a))&&(r=S({},n),Ex(r,i)),e=e.ownerDocument||e,i=e.createElement(`script`),yr(i),C6(i,`link`,r),e.head.appendChild(i),t.instance=i);case`void`:return null;default:throw Error(s(443,t.type))}else t.type===`stylesheet`&&!(t.state.loading&4)&&(r=t.instance,t.state.loading|=4,wx(r,n.precedence,e));return t.instance}function wx(e,t,n){for(var r=n.querySelectorAll(`link[rel="stylesheet"][data-precedence],style[data-precedence]`),i=r.length?r[r.length-1]:null,a=i,o=0;o<r.length;o++){var s=r[o];if(s.dataset.precedence===t)a=s;else if(a!==i)break}a?a.parentNode.insertBefore(e,a.nextSibling):(t=n.nodeType===9?n.head:n).insertBefore(e,t.firstChild)}function Tx(e,t){e.crossOrigin??=t.crossOrigin,e.referrerPolicy??=t.referrerPolicy,e.title??=t.title}function Ex(e,t){e.crossOrigin??=t.crossOrigin,e.referrerPolicy??=t.referrerPolicy,e.integrity??=t.integrity}var e5=null;function t5(e,t,n){if(e5===null){var r=new Map,i=e5=new Map;i.set(n,r)}else i=e5,(r=i.get(n))||(r=new Map,i.set(n,r));if(r.has(e))return r;for(r.set(e,null),n=n.getElementsByTagName(e),i=0;i<n.length;i++){var a=n[i];if(!(a[fr]||a[ar]||e===`link`&&a.getAttribute(`rel`)===`stylesheet`)&&a.namespaceURI!==`http://www.w3.org/2000/svg`){var o=a.getAttribute(t)||``;o=e+o;var s=r.get(o);s?s.push(a):r.set(o,[a])}}return r}function n5(e,t,n){(e=e.ownerDocument||e).head.insertBefore(n,t===`title`?e.querySelector(`head > title`):null)}function r5(e,t,n){if(n===1||t.itemProp!=null)return!1;switch(e){case`meta`:case`title`:return!0;case`style`:if(typeof t.precedence!=`string`||typeof t.href!=`string`||t.href===``)break;return!0;case`link`:if(typeof t.rel!=`string`||typeof t.href!=`string`||t.href===``||t.onLoad||t.onError)break;return t.rel!==`stylesheet`||(e=t.disabled,typeof t.precedence==`string`&&e==null);case`script`:if(t.async&&typeof t.async!=`function`&&typeof t.async!=`symbol`&&!t.onLoad&&!t.onError&&t.src&&typeof t.src==`string`)return!0}return!1}function i5(e,t){return e===`img`&&t.src!=null&&t.src!==``&&t.onLoad==null&&t.loading!==`lazy`}function a5(e){return!(e.type===`stylesheet`&&!(e.state.loading&3))}function o5(e){return(e.width||100)*(e.height||100)*(typeof devicePixelRatio==`number`?devicePixelRatio:1)*.25}function s5(e,t){typeof t.decode==`function`&&(e.imgCount++,t.complete||(e.imgBytes+=o5(t),e.suspenseyImages.push(t)),e=p5.bind(e),t.decode().then(e,e))}function c5(e,t,n,r){if(n.type===`stylesheet`&&(typeof r.media!=`string`||!1!==matchMedia(r.media).matches)&&!(n.state.loading&4)){if(n.instance===null){var i=_x(r.href),a=t.querySelector(vx(i));if(a){typeof(t=a._p)==`object`&&t&&typeof t.then==`function`&&(e.count++,e=f5.bind(e),t.then(e,e)),n.state.loading|=4,n.instance=a,yr(a);return}a=t.ownerDocument||t,r=yx(r),(i=ux.get(i))&&Tx(r,i),a=a.createElement(`link`),yr(a);var o=a;o._p=new Promise(function(e,t){o.onload=e,o.onerror=t}),C6(a,`link`,r),n.instance=a}e.stylesheets===null&&(e.stylesheets=new Map),e.stylesheets.set(n,t),(t=n.state.preload)&&!(n.state.loading&3)&&(e.count++,n=f5.bind(e),t.addEventListener(`load`,n),t.addEventListener(`error`,n))}}var l5=0;function u5(e,t){return e.stylesheets&&e.count===0&&h5(e,e.stylesheets),0<e.count||0<e.imgCount?function(n){var r=setTimeout(function(){if(e.stylesheets&&h5(e,e.stylesheets),e.unsuspend){var t=e.unsuspend;e.unsuspend=null,t()}},6e4+t);0<e.imgBytes&&l5===0&&(l5=62500*eb());var i=setTimeout(function(){if(e.waitingForImages=!1,e.count===0&&(e.stylesheets&&h5(e,e.stylesheets),e.unsuspend)){var t=e.unsuspend;e.unsuspend=null,t()}},(e.imgBytes>l5?50:800)+t);return e.unsuspend=n,function(){e.unsuspend=null,clearTimeout(r),clearTimeout(i)}}:null}function d5(e){if(e.count===0&&(e.imgCount===0||!e.waitingForImages)){if(e.stylesheets)h5(e,e.stylesheets);else if(e.unsuspend){var t=e.unsuspend;e.unsuspend=null,t()}}}function f5(){this.count--,d5(this)}function p5(){this.imgCount--,d5(this)}var m5=null;function h5(e,t){e.stylesheets=null,e.unsuspend!==null&&(e.count++,m5=new Map,t.forEach(g5,e),m5=null,f5.call(e))}function g5(e,t){if(!(t.state.loading&4)){var n=m5.get(e);if(n)var r=n.get(null);else{n=new Map,m5.set(e,n);for(var i=e.querySelectorAll(`link[data-precedence],style[data-precedence]`),a=0;a<i.length;a++){var o=i[a];(o.nodeName===`LINK`||o.getAttribute(`media`)!==`not all`)&&(n.set(o.dataset.precedence,o),r=o)}r&&n.set(null,r)}i=t.instance,o=i.getAttribute(`data-precedence`),(a=n.get(o)||r)===r&&n.set(null,i),n.set(o,i),this.count++,r=f5.bind(this),i.addEventListener(`load`,r),i.addEventListener(`error`,r),a?a.parentNode.insertBefore(i,a.nextSibling):(e=e.nodeType===9?e.head:e).insertBefore(i,e.firstChild),t.state.loading|=4}}var _5={$$typeof:de,Provider:null,Consumer:null,_currentValue:T,_currentValue2:T,_threadCount:0};function v5(e,t,n,r,i,a,o,s,c){this.tag=1,this.containerInfo=e,this.pingCache=this.current=this.pendingChildren=null,this.timeoutHandle=-1,this.callbackNode=this.next=this.pendingContext=this.context=this.cancelPendingCommit=null,this.callbackPriority=0,this.expirationTimes=xn(-1),this.entangledLanes=this.shellSuspendCounter=this.errorRecoveryDisabledLanes=this.expiredLanes=this.warmLanes=this.pingedLanes=this.suspendedLanes=this.pendingLanes=0,this.entanglements=xn(0),this.hiddenUpdates=xn(null),this.identifierPrefix=r,this.onUncaughtError=i,this.onCaughtError=a,this.onRecoverableError=o,this.pooledCache=null,this.pooledCacheLanes=0,this.formState=c,this.transitionTypes=null,this.incompleteTransitions=new Map}function y5(e,t,n,r,i,a,o,s,c,l,u,d){return e=new v5(e,t,n,o,c,l,u,d,s),t=1,!0===a&&(t|=24),a=ml(3,null,null,t),e.current=a,a.stateNode=e,t=fd(),t.refCount++,e.pooledCache=t,t.refCount++,a.memoizedState={element:r,isDehydrated:n,cache:t},xf(a),e}function b5(e,t,n,r,i,a){i=function(e){return e?e=fl:fl}(i),r.context===null?r.context=i:r.pendingContext=i,r=Cf(t),r.payload={element:n},(a=a===void 0?null:a)!==null&&(r.callback=a),(n=wf(e,r,t))!==null&&(i4(n,e,t),Tf(n,e,t))}function x5(e,t){if((e=e.memoizedState)!==null&&e.dehydrated!==null){var n=e.retryLane;e.retryLane=n!==0&&n<t?n:t}}function S5(e,t){x5(e,t),(e=e.alternate)&&x5(e,t)}function C5(e){if(e.tag===13||e.tag===31){var t=ll(e,67108864);t!==null&&i4(t,e,67108864),S5(e,67108864)}}function w5(e){if(e.tag===13||e.tag===31){var t=t4();t=er(t);var n=ll(e,t);n!==null&&i4(n,e,t),S5(e,t)}}var T5=!0;function E5(e,t,n,r){var i=C.T;C.T=null;var a=w.p;try{w.p=2,t7(e,t,n,r)}finally{w.p=a,C.T=i}}function e7(e,t,n,r){var i=C.T;C.T=null;var a=w.p;try{w.p=8,t7(e,t,n,r)}finally{w.p=a,C.T=i}}function t7(e,t,n,r){if(T5){var i=n7(r);if(i===null)p6(e,t,r,r7,n),m7(e,r);else if(g7(i,e,t,n,r))r.stopPropagation();else if(m7(e,r),t&4&&-1<p7.indexOf(e)){for(;i!==null;){var a=gr(i);if(a!==null)switch(a.tag){case 3:if((a=a.stateNode).current.memoizedState.isDehydrated){var o=hn(a.pendingLanes);if(o!==0){var s=a;for(s.pendingLanes|=2,s.entangledLanes|=2;o;){var c=1<<31-ln(o);s.entanglements[1]|=c,o&=~c}x3(a),!(W&6)&&(m2=Ct()+500,S3(0,!1))}}break;case 31:case 13:(s=ll(a,2))!==null&&i4(s,a,2),l4(),S5(a,2)}if((a=n7(r))===null&&p6(e,t,r,r7,n),a===i)break;i=a}i!==null&&r.stopPropagation()}else p6(e,t,r,null,n)}}function n7(e){return e=na(e),i7(e)}var r7=null;function i7(e){if(r7=null,(e=hr(e))!==null){var t=c(e);if(t===null)e=null;else{var n=t.tag;if(n===13){if((e=l(t))!==null)return e;e=null}else if(n===31){if((e=u(t))!==null)return e;e=null}else if(n===3){if(t.stateNode.current.memoizedState.isDehydrated)return t.tag===3?t.stateNode.containerInfo:null;e=null}else t!==e&&(e=null)}}return r7=e,null}function a7(e){switch(e){case`beforetoggle`:case`cancel`:case`click`:case`close`:case`contextmenu`:case`copy`:case`cut`:case`auxclick`:case`dblclick`:case`dragend`:case`dragstart`:case`drop`:case`focusin`:case`focusout`:case`input`:case`invalid`:case`keydown`:case`keypress`:case`keyup`:case`mousedown`:case`mouseup`:case`paste`:case`pause`:case`play`:case`pointercancel`:case`pointerdown`:case`pointerup`:case`ratechange`:case`reset`:case`seeked`:case`submit`:case`toggle`:case`touchcancel`:case`touchend`:case`touchstart`:case`volumechange`:case`change`:case`selectionchange`:case`textInput`:case`compositionstart`:case`compositionend`:case`compositionupdate`:case`beforeblur`:case`afterblur`:case`beforeinput`:case`blur`:case`fullscreenchange`:case`fullscreenerror`:case`focus`:case`hashchange`:case`popstate`:case`select`:case`selectstart`:return 2;case`drag`:case`dragenter`:case`dragexit`:case`dragleave`:case`dragover`:case`mousemove`:case`mouseout`:case`mouseover`:case`pointermove`:case`pointerout`:case`pointerover`:case`resize`:case`scroll`:case`touchmove`:case`wheel`:case`mouseenter`:case`mouseleave`:case`pointerenter`:case`pointerleave`:return 8;case`message`:switch(wt()){case Tt:return 2;case Et:return 8;case en:case tn:return 32;case nn:return 268435456;default:return 32}default:return 32}}var o7=!1,s7=null,c7=null,l7=null,u7=new Map,d7=new Map,f7=[],p7=`mousedown mouseup touchcancel touchend touchstart auxclick dblclick pointercancel pointerdown pointerup dragend dragstart drop compositionend compositionstart keydown keypress keyup input textInput copy cut paste click change contextmenu reset`.split(` `);function m7(e,t){switch(e){case`focusin`:case`focusout`:s7=null;break;case`dragenter`:case`dragleave`:c7=null;break;case`mouseover`:case`mouseout`:l7=null;break;case`pointerover`:case`pointerout`:u7.delete(t.pointerId);break;case`gotpointercapture`:case`lostpointercapture`:d7.delete(t.pointerId)}}function h7(e,t,n,r,i,a){return e===null||e.nativeEvent!==a?(e={blockedOn:t,domEventName:n,eventSystemFlags:r,nativeEvent:a,targetContainers:[i]},t!==null&&(t=gr(t))!==null&&C5(t),e):(e.eventSystemFlags|=r,t=e.targetContainers,i!==null&&t.indexOf(i)===-1&&t.push(i),e)}function g7(e,t,n,r,i){switch(t){case`focusin`:return s7=h7(s7,e,t,n,r,i),!0;case`dragenter`:return c7=h7(c7,e,t,n,r,i),!0;case`mouseover`:return l7=h7(l7,e,t,n,r,i),!0;case`pointerover`:var a=i.pointerId;return u7.set(a,h7(u7.get(a)||null,e,t,n,r,i)),!0;case`gotpointercapture`:return a=i.pointerId,d7.set(a,h7(d7.get(a)||null,e,t,n,r,i)),!0}return!1}function _7(e){var t=hr(e.target);if(t!==null){var n=c(t);if(n!==null){if((t=n.tag)===13){if((t=l(n))!==null){e.blockedOn=t,rr(e.priority,function(){w5(n)});return}}else if(t===31){if((t=u(n))!==null){e.blockedOn=t,rr(e.priority,function(){w5(n)});return}}else if(t===3&&n.stateNode.current.memoizedState.isDehydrated){e.blockedOn=n.tag===3?n.stateNode.containerInfo:null;return}}}e.blockedOn=null}function v7(e){if(e.blockedOn!==null)return!1;for(var t=e.targetContainers;0<t.length;){var n=n7(e.nativeEvent);if(n===null){n=e.nativeEvent;var r=new n.constructor(n.type,n);ta=r,n.target.dispatchEvent(r),ta=null}else return(t=gr(n))!==null&&C5(t),e.blockedOn=n,!1;t.shift()}return!0}function y7(e,t,n){v7(e)&&n.delete(t)}function b7(){o7=!1,s7!==null&&v7(s7)&&(s7=null),c7!==null&&v7(c7)&&(c7=null),l7!==null&&v7(l7)&&(l7=null),u7.forEach(y7),d7.forEach(y7)}function x7(e,n){e.blockedOn===n&&(e.blockedOn=null,o7||(o7=!0,t.unstable_scheduleCallback(t.unstable_NormalPriority,b7)))}var S7=null;function C7(e){S7!==e&&(S7=e,t.unstable_scheduleCallback(t.unstable_NormalPriority,function(){S7===e&&(S7=null);for(var t=0;t<e.length;t+=3){var n=e[t],r=e[t+1],i=e[t+2];if(typeof r!=`function`){if(i7(r||n)===null)continue;break}var a=gr(n);a!==null&&(e.splice(t,3),t-=3,ig(a,{pending:!0,data:i,method:n.method,action:r},r,i))}}))}function w7(e){function t(t){return x7(t,e)}s7!==null&&x7(s7,e),c7!==null&&x7(c7,e),l7!==null&&x7(l7,e),u7.forEach(t),d7.forEach(t);for(var n=0;n<f7.length;n++){var r=f7[n];r.blockedOn===e&&(r.blockedOn=null)}for(;0<f7.length&&(n=f7[0]).blockedOn===null;)_7(n),n.blockedOn===null&&f7.shift();if((n=(e.ownerDocument||e).$$reactFormReplay)!=null)for(r=0;r<n.length;r+=3){var i=n[r],a=n[r+1],o=i[or]||null;if(typeof a==`function`)o||C7(n);else if(o){var s=null;if(a&&a.hasAttribute(`formAction`)){if(i=a,o=a[or]||null)s=o.formAction;else if(i7(i)!==null)continue}else s=o.action;typeof s==`function`?n[r+1]=s:(n.splice(r,3),r-=3),C7(n)}}}function T7(){function e(e){e.canIntercept&&e.info===`react-transition`&&e.intercept({handler:function(){return new Promise(function(e){return i=e})},focusReset:`manual`,scroll:`manual`})}function t(){i!==null&&(i(),i=null),r||setTimeout(n,20)}function n(){if(!r&&!navigation.transition){var e=navigation.currentEntry;e&&e.url!=null&&navigation.navigate(e.url,{state:e.getState(),info:`react-transition`,history:`replace`})}}if(typeof navigation==`object`){var r=!1,i=null;return navigation.addEventListener(`navigate`,e),navigation.addEventListener(`navigatesuccess`,t),navigation.addEventListener(`navigateerror`,t),setTimeout(n,100),function(){r=!0,navigation.removeEventListener(`navigate`,e),navigation.removeEventListener(`navigatesuccess`,t),navigation.removeEventListener(`navigateerror`,t),i!==null&&(i(),i=null)}}}function E7(e){this._internalRoot=e}e9.prototype.render=E7.prototype.render=function(e){var t=this._internalRoot;if(t===null)throw Error(s(409));b5(t.current,t4(),e,t,null,null)},e9.prototype.unmount=E7.prototype.unmount=function(){var e=this._internalRoot;if(e!==null){this._internalRoot=null;var t=e.containerInfo;b5(e.current,2,null,e,null,null),l4(),t[sr]=null}};function e9(e){this._internalRoot=e}e9.prototype.unstable_scheduleHydration=function(e){if(e){var t=nr();e={blockedOn:null,target:e,priority:t};for(var n=0;n<f7.length&&t!==0&&t<f7[n].priority;n++);f7.splice(n,0,e),n===0&&_7(e)}};var t9=r.version;if(t9!==`19.3.1`)throw Error(s(527,t9,`19.3.1`));w.findDOMNode=function(e){var t=e._reactInternals;if(t===void 0)throw typeof e.render==`function`?Error(s(188)):(e=Object.keys(e).join(`,`),Error(s(268,e)));return e=f(t),e=e===null?null:p(e),e=e===null?null:e.stateNode};var n9={bundleType:0,version:`19.3.1`,rendererPackageName:`react-dom`,currentDispatcherRef:C,reconcilerVersion:`19.3.1`};if(typeof __REACT_DEVTOOLS_GLOBAL_HOOK__<`u`){var r9=__REACT_DEVTOOLS_GLOBAL_HOOK__;if(!r9.isDisabled&&r9.supportsFiber)try{on=r9.inject(n9),sn=r9}catch{}}e.createRoot=function(e,t){if(!e||e.nodeType!==1&&e.nodeType!==9&&e.nodeType!==11)throw Error(s(299));var n=!1,r=``,i=e_,a=t_,o=n_;return t!=null&&(!0===t.unstable_strictMode&&(n=!0),t.identifierPrefix!==void 0&&(r=t.identifierPrefix),t.onUncaughtError!==void 0&&(i=t.onUncaughtError),t.onCaughtError!==void 0&&(a=t.onCaughtError),t.onRecoverableError!==void 0&&(o=t.onRecoverableError)),t=y5(e,1,!1,null,null,n,r,null,i,a,o,T7),e[sr]=t.current,d6(e),new E7(t)}})),c=e(((e,t)=>{function n(){if(typeof __REACT_DEVTOOLS_GLOBAL_HOOK__<`u`&&typeof __REACT_DEVTOOLS_GLOBAL_HOOK__.checkDCE==`function`)try{__REACT_DEVTOOLS_GLOBAL_HOOK__.checkDCE(n)}catch(e){console.error(e)}}n(),t.exports=s()})),l=i(),u=c(),d=(e,t)=>Math.hypot(e[0]-t[0],e[1]-t[1]),f=(e,t)=>(e%t+t)%t;function p(e){let t=1e9,n=1e9,r=-1e9,i=-1e9;for(let a of e)for(let[e,o]of a.p)t=Math.min(t,e),n=Math.min(n,o),r=Math.max(r,e),i=Math.max(i,o);return{x:t,y:n,r,b:i,w:r-t,h:i-n,cx:(t+r)/2,cy:(n+i)/2}}var m=e=>e.p.reduce((t,n,r)=>r?t+d(n,e.p[r-1]):0,0);function h(e,t){let n=!1;for(let r=0,i=t.length-1;r<t.length;i=r++){let a=t[r],o=t[i];a[1]>e[1]!=o[1]>e[1]&&e[0]<(o[0]-a[0])*(e[1]-a[1])/(o[1]-a[1])+a[0]&&(n=!n)}return n}var g=(e,t)=>{let n=Math.sin(e*12.99+t*78.23)*43758.5;return n-Math.floor(n)-.5},_=(e,t,n,r,i=16)=>Array.from({length:i+1},(a,o)=>[e+Math.cos(o/i*6.283)*n,t+Math.sin(o/i*6.283)*r]),v=e=>e.flatMap(e=>[e,e]);function y(e){let t=e>>>0;return()=>{t=t+0x6d2b79f5|0;let e=Math.imul(t^t>>>15,1|t);return(((e=e+Math.imul(e^e>>>7,61|e)^e)^e>>>14)>>>0)/4294967296}}function b(e){let t=p(e),n=e.map(e=>({c:e.c,p:e.p.map(e=>[e[0]-t.cx,e[1]-t.b]),seg:[]})),r=n.map(e=>{let t=p([e]);return{s:e,b:t,area:t.w*t.h,closed:e.p.length>5&&d(e.p[0],e.p.at(-1))<m(e)*.18}}),i=(r.some(e=>e.closed)?r.filter(e=>e.closed):r).reduce((e,t)=>t.area>e.area?t:e),a=new Set([i]);for(let e of r)e.closed&&e.area>i.area*.12&&e.b.cy<i.b.cy&&Math.abs(e.b.cx-i.b.cx)<i.b.w*.6&&a.add(e);let o=[...a].filter(e=>e.closed);for(let e of r)o.some(t=>e.s.p.filter(e=>h(e,t.s.p)).length>e.s.p.length*.6)&&a.add(e);for(let e of r)!a.has(e)&&!e.closed&&e.b.b>i.b.b&&e.b.b<-t.h*.16&&e.b.w<e.b.h*.5&&Math.abs(e.b.cx-i.b.cx)<Math.max(i.b.w*.3,12)&&a.add(e);let s=(e,t)=>{let n=1e9,r=0,i=0;return e.p.forEach((e,a)=>t.forEach((t,o)=>{let s=d(e,t);s<n&&([n,r,i]=[s,a,o])})),{d:n,k:r,o:i}},c=e=>e.filter((t,n)=>n%3==0||n===e.length-1),l=[...a].flatMap(e=>c(e.s.p)),u=r.filter(e=>!a.has(e)).map(e=>({...e,n:s(e.s,l)})).sort((e,t)=>e.n.d-t.n.d),f=[],g=[];for(let e of u){let n=null,r=e.n.d*.6;for(let t of g){let i=s(e.s,t.s.p);i.d<r&&(r=i.d,n=t.s.seg.find(e=>i.o<=e.to)||t.s.seg[0])}if(n){e.s.seg=[{...n,to:1e9,ref:n}];continue}let a=e.s.p,o=e.n.k,c=!e.closed&&o>a.length*.15&&o<a.length*.85;for(let[n,r]of c?[[0,o],[o+1,1e9]]:[[0,1e9]]){let s=a[o],c=a.slice(n,r+1).reduce((e,t)=>d(t,s)>d(e,s)?t:e,s),l=c[0]-s[0],u=c[1]-s[1],p=c[1]>-t.h*.22&&u>Math.abs(l)*.4?`leg`:u<0&&Math.abs(l)<-u*.8&&s[1]<i.b.cy?`hair`:`arm`,m={to:r,x:s[0],y:s[1],kind:p,tx:c[0],ph:0,side:l<0?-1:1};e.s.seg.push(m),f.push(m)}g.push(e)}let _=e=>f.filter(t=>t.kind===e).sort((e,t)=>e.tx-t.tx);_(`leg`).forEach((e,t)=>e.ph=t%2*Math.PI),_(`arm`).forEach((e,t)=>e.ph=(t+1)%2*Math.PI);for(let e of n)for(let t of e.seg)t.ref&&(t.ph=t.ref.ph);return{ss:n,w:Math.max(t.w,20),h:Math.max(t.h,20),B:t,legs:f.some(e=>e.kind===`leg`)}}function ee(e,t,n=!1){let r=b(t);return{...r,x:r.B.cx,y:r.B.b,k:1,goal:n?Math.min(1,70/r.h):Math.min(1.1,e.H*.36/r.h,e.W*.34/r.w),vy:0,t:0,age:0,face:1,act:`walk`,state:`wake`,sq:0,tilt:0,bob:0,twitch:0,dx:0,air:!1,jx:0,spin:0}}function te(e,t){let n=(e,t,n,r,i=26)=>({c:0,p:Array.from({length:i+1},(a,o)=>[e+Math.cos(o/i*6.28)*n*(1+.06*Math.sin(o)),t+Math.sin(o/i*6.28)*r])}),r=(...e)=>({c:0,p:e});return[n(e,t,24,20),n(e+6,t-5,2,2,8),n(e+16,t-5,2,2,8),r([e+4,t+6],[e+11,t+9],[e+18,t+5]),r([e-8,t+18],[e-9,t+28],[e-9,t+40],[e-3,t+40]),r([e+8,t+18],[e+9,t+28],[e+9,t+40],[e+15,t+40]),r([e-22,t],[e-31,t+6],[e-36,t+13])]}var ne=(e,t)=>[{c:0,p:_(e,t,16,21)},{c:0,p:v([[e-15,t],[e-7,t-5],[e,t+3],[e+7,t-5],[e+15,t]])}],x=e=>{let t=e.sun();return[t.x,t.y+t.R*2+26]};function re(e){let t=e.ss.filter(e=>!e.seg.length&&!e.hat).flatMap(e=>e.p),n=t.reduce((e,t)=>t[1]<e[1]?t:e,t[0]||[0,-e.h]),r=Math.max(13,Math.min(e.w*.17,34)),i=e=>({c:1,hat:!0,seg:[],p:v(e.map(e=>[n[0]+e[0]*r,n[1]+2+e[1]*r]))});return[i([[-1.25,0],[1.25,0]]),i([[-.75,0],[-.7,-1.25],[.7,-1.25],[.75,0]]),i([[-.72,-.35],[.72,-.35]])]}function S(e,t){let n=e.egg;n&&!n.prop.vy&&(n.t-=t)<0&&(e.bird={x:n.prop.x,y:e.G-24},e.props=e.props.filter(e=>e!==n.prop),e.egg=null);let r=e.bird,i=e.hero;r&&(r.x+=(i.x-i.face*46-r.x)*Math.min(1,t*1.8),r.y+=(e.headY()-52+Math.sin(e.T*2.2)*14-r.y)*Math.min(1,t*2))}var ie=(e,t)=>{t.mate&&_e(e,t,t.mate)},ae=[{id:`mate`,pitch:()=>`The little one from earlier wants to come along`,anchor:e=>[e.W*.3,e.headY()-70],ghost:ie,step:function(e,t){let n=e.hero;if(!e.mate){let t=ee(e,te(0,0),!0);e.mate=Object.assign(t,{state:`live`,k:t.goal,x:n.x-n.face*e.W*.6,y:e.G})}let r=e.mate,i=n.x-n.face*(n.w*n.k/2+48);for(e.trail.push([e.T,e.G-n.y]);e.trail.length>1&&e.trail[0][0]<e.T-.22;)e.trail.shift();r.x+=(i-r.x)*Math.min(1,t*3),r.face=n.face,r.act=n.act,r.t+=t*(n.act===`panic`?24:11);let a=e.trail[0][1];r.air=a>3,r.y=e.G-a,r.bob=r.air?0:Math.abs(Math.sin(r.t))*3,r.tilt=n.act===`dance`?Math.sin(r.t)*.25:0},draw:ie,off(e){e.mate=null,e.trail=[]}},{id:`egg`,pitch:()=>`The sun is jealous. It has laid an egg`,anchor(e){let t=e.sun();return[t.x-150,t.y+t.R*2+22]},ghost:(e,t)=>ne(...x(t)).forEach((n,r)=>me(e,t,n.p,0,270+r)),on:e=>void(e.egg={prop:e.addProp(ne(...x(e))),t:4.5}),step(e,t){e.on.has(`egg`)&&S(e,t)},draw:function(e,t){let n=t.bird;if(!n)return;let r=t.hero.face,i=Math.sin(t.T*15)*13;me(e,t,_(n.x,n.y,13,9),1,240),me(e,t,[[n.x+r*12,n.y-3],[n.x+r*21,n.y],[n.x+r*12,n.y+3]],0,241),me(e,t,[[n.x+r*5,n.y-3],[n.x+r*5,n.y-2]],0,242),me(e,t,[[n.x+r*2,n.y],[n.x-r*7,n.y-i],[n.x-r*15,n.y-i*1.1]],1,243)},off(e){e.props=e.props.filter(t=>t!==e.egg?.prop),e.egg=e.bird=null}},{id:`hat`,pitch:()=>`Every hero needs a hat`,anchor:e=>[e.W/2,e.headY()-105],ghost:(e,t)=>_e(e,t,{...t.hero,ss:re(t.hero)}),on:e=>void e.hero.ss.push(...re(e.hero)),off(e){e.hero&&(e.hero.ss=e.hero.ss.filter(e=>!e.hat))}},{id:`night`,pitch:e=>e.dark?`Let the morning come`:`Let night fall`,anchor(e){let t=e.sun();return[t.x-60,t.y+t.R*2+65]},ghost(e,t){t.dark||ve(e,t)}},{id:`rain`,pitch:()=>`One small raincloud, just for them`,anchor:e=>[e.W*.3,Math.max(e.headY()-70,235)],ghost:(e,t)=>be(e,t,t.W*.3,Math.max(t.headY()-155,150)),on:e=>void(e.cloud={x:e.W*.3,y:Math.max(e.headY()-135,155)}),step(e,t){let n=e.cloud;n&&(n.x+=(e.hero.x-n.x)*Math.min(1,t*1.6),n.y+=(Math.max(e.headY()-125,150)-n.y)*Math.min(1,t*2))},draw(e,t){t.cloud&&be(e,t,t.cloud.x,t.cloud.y,!0)},off:e=>void(e.cloud=null)},{id:`float`,pitch:()=>`Gravity is tired. Let it rest`,anchor:e=>[e.W/2,e.headY()-125],ghost(e,t){let n=t.hero;for(let r=0;r<9;r++){let i=r/8;e.fillStyle=de(t).ink,e.beginPath(),e.arc(n.x+n.face*i*190,t.headY()+20-Math.sin(i*3.14)*70,4,0,7),e.fill()}}}],oe=1e3,se=oe*4,ce=class{W=0;H=0;G=0;T=0;calm;baseDark;random;mode=`draw`;caption={title:`Draw someone`,sub:`A blob with legs is plenty. Your lines are what will walk.`};tip=null;strokes=[];current=null;pending=[];flushAt=null;hero=null;idle;props=[];pan=0;grow=0;ideas=ae;on=new Set;offer=null;accepted=[];refused=[];nextOffer=5;tipEnd=0;mate=null;trail=[];egg=null;bird=null;cloud=null;hopAt=0;storm=null;nextStorm=2;seenThunder=!1;drawn=[];origin=null;timers=[];onEvent=()=>{};onRumble=()=>{};constructor(e){this.random=y(e.seed),this.calm=!!e.calm,this.baseDark=!!e.dark,this.resize(e.W,e.H),this.idle=ee(this,te(this.W*.3,this.G-60),!0)}get dark(){return this.baseDark!==this.on.has(`night`)}get gravity(){return this.on.has(`float`)?420:1500}headY(){return this.G-this.hero.h*this.hero.k}sun(){let e=this.W<560,t=e?22:32;return{R:t,x:this.W-t*2-14,y:e?205:150}}wrapX(e){return f(e+(se-this.W)/2,se)-(se-this.W)/2}get flowing(){return this.hero?.state===`live`&&!this.current&&!this.pending.length}apply(e){switch(e.type){case`resize`:return this.resize(e.W,e.H);case`theme`:this.baseDark=e.dark;return;case`down`:return this.penDown(e.c,e.at);case`move`:return this.penMove(e.p);case`up`:return this.penUp();case`undo`:this.mode===`draw`&&this.strokes.pop();return;case`go`:return this.go();case`act`:this.mode===`live`&&(this.hero.act=e.act);return;case`yes`:return this.yes();case`no`:return this.no();case`origin`:return this.startOrigin();case`fresh`:return this.fresh();case`say`:return this.say(e.line,e.sub)}}say(e,t=``){this.caption={title:e,sub:t}}resize(e,t){this.W=e,this.H=t,this.G=t-(e<560?172:Math.max(t*.2,104));for(let e of this.props)e.vy||(e.y=this.G)}penDown(e,t){this.mode===`origin`||this.current||(this.flushAt=null,this.idle&&(this.idle.gone=!0),this.current={c:e,p:[t]})}penMove(e){let t=this.current;if(t)for(let n of e)d(n,t.p.at(-1))>3&&t.p.push(n)}penUp(){let e=this.current,t=this.hero;if(e){if(this.current=null,this.mode===`draw`)this.strokes.push(e),this.strokes.length===1&&this.say(`Go on`,`Add legs, a face, whatever it needs.`);else if(m(e)<8&&!this.pending.length){let[n,r]=e.p[0];t?.state===`live`&&!t.air&&Math.abs(n-t.x)<t.w*t.k/2+16&&r>t.y-t.h*t.k-20&&r<t.y+16&&(this.leap(t,620,40,t.face*7.6),this.say(`Hey!`,`It felt that.`),this.onEvent({type:`character_poked`}))}else this.pending.push(e),this.flushAt=this.T+.85}}flush(){if(this.flushAt=null,!this.pending.length)return;let e=this.pending;this.pending=[],this.drawn.push({ss:e,pan:this.pan});let t=this.addProp(e);this.say(`Into the world it goes`,`Draw more, tap your character, or watch how it all began.`),this.onEvent({type:`object_drawn`,strokes:e.length,width:Math.round(t.w),height:Math.round(t.h)})}go(){if(this.mode!==`draw`||!this.strokes.length)return;this.wake(),this.say(`It\'s alive`,`Now draw something in its way, then lift your pen.`);let e={leg:0,arm:0,hair:0};for(let t of this.hero.ss)for(let n of t.seg)n.ref||e[n.kind]++;this.onEvent({type:`character_born`,strokes:this.strokes.length,legs:e.leg,arms:e.arm,hair:e.hair})}wake(){this.hero=ee(this,this.strokes),this.mode=`live`}fresh(){this.closeTip();for(let e of[...this.on])this.switchOff(e);this.mate=null,this.accepted=[],this.refused=[],this.nextOffer=5,this.flushAt=null,this.strokes=[],this.props=[],this.pending=[],this.drawn=[],this.pan=this.grow=0,this.hero=this.origin=null,this.mode=`draw`,this.say(`Draw someone`,`Someone completely different this time.`),this.onEvent({type:`started_over`})}switchOn(e){this.on.add(e),this.ideas.find(t=>t.id===e).on?.(this)}switchOff(e){this.on.delete(e)&&this.ideas.find(t=>t.id===e).off?.(this)}closeTip(){this.offer=null,this.tipEnd=0,this.tip=null}propose(){let e=this.ideas.find(e=>!this.accepted.includes(e.id)&&!this.refused.includes(e.id));if(!e){this.nextOffer=1e9;return}this.offer=e;let[t,n]=e.anchor(this),r=e.pitch(this);this.tip={text:r,yes:`Do it`,no:`No`,settled:!1,at:[Math.max(136,Math.min(this.W-136,t)),Math.max(170,Math.min(this.G-50,n))]},this.onEvent({type:`proposal_offered`,id:e.id,pitch:r})}yes(){let e=this.offer;if(e)this.offer=null,this.accepted.push(e.id),this.switchOn(e.id),this.nextOffer=9,this.tip={text:`Done`,yes:`Undo`,no:``,settled:!0,at:this.tip.at},this.tipEnd=this.T+5,this.onEvent({type:`proposal_accepted`,id:e.id});else if(this.tip?.settled){let e=this.accepted.pop();this.switchOff(e),this.refused.push(e),this.closeTip(),this.nextOffer=5,this.onEvent({type:`proposal_undone`,id:e})}}no(){let e=this.offer;e&&(this.refused.push(e.id),e.off?.(this),this.closeTip(),this.nextOffer=6,this.onEvent({type:`proposal_refused`,id:e.id}))}step(e){this.T+=e,this.runTimers(),this.mode===`live`&&this.hero?.state===`live`&&(this.grow=this.calm?1:Math.min(1,this.grow+e*1.2),this.follow(e)),this.stepStorm(e),this.stepIdle(e),this.stepOrigin(e),this.stepProps(e),this.hero&&this.mode===`live`&&this.stepHero(this.hero,e),this.stepIdeas(e)}after(e,t){this.timers.push({at:this.T+e,run:t})}runTimers(){this.flushAt!==null&&this.T>=this.flushAt&&this.flush();let e=this.timers.filter(e=>e.at<=this.T).sort((e,t)=>e.at-t.at);this.timers=this.timers.filter(e=>e.at>this.T);for(let t of e)t.run()}addProp(e,t=0){let n=p(e),r={ss:e.map(e=>({c:e.c,p:e.p.map(e=>[e[0]-n.cx,e[1]-n.b])})),x:this.wrapX(n.cx+t),y:Math.min(n.b,this.G-1),w:n.w+6,h:n.h+6,vy:1,sq:0};return this.props.push(r),r}shift(e){this.pan+=e,this.hero.x-=e,this.storm&&(this.storm.x-=e);for(let t of this.props)t.x=this.wrapX(t.x-e)}follow(e){if(!this.flowing)return;let t=this.hero,n=this.W;if(this.calm){let e=t.w*t.k/2;(t.face>0?t.x>n-e-24:t.x<e+24)&&this.shift(t.face*Math.max(0,n-e*2-70))}else this.shift((t.x-n*(.5-t.face*.1))*Math.min(1,e*4))}stepStorm(e){let t=this.hero;if(this.mode!==`live`||!t||this.origin){this.storm=null,this.nextStorm=3;return}if(!this.storm){if(!this.flowing||(this.nextStorm-=e)>0)return;this.storm={x:Math.max(70,Math.min(this.W-70,t.x+t.face*this.W*.3)),y:Math.max(165,this.H*.24),age:0,bolt:Array.from({length:6},(e,t)=>(t%2?1:-1)*(12+this.random()*16))}}let n=this.storm,r=n.age;n.age+=e,r<1.2&&n.age-1.2>=0&&(t.state===`live`&&!t.air&&this.leap(t,520,50),this.seenThunder||(this.seenThunder=!0,this.say(`Thunder!`,`The sky has opinions too.`)),this.onEvent({type:`thunder`})),r<1.5&&n.age>=1.5&&this.onRumble(Math.floor(this.T*1e3)),n.age>3.4&&(this.storm=null,this.nextStorm=9+this.random()*7)}stepIdle(e){let t=this.idle;if(t&&!this.calm){if(!t.gone)return this.stepHero(t,e);t.act=`panic`,t.t+=e*22,t.x+=420*e,t.y=this.G,t.x>this.W+90&&(this.idle=null)}}stepProps(e){for(let t of this.props)t===this.egg?.prop&&!t.vy&&this.egg.t<1.4&&(t.sq=Math.sin((this.T-e)*38)*.09),t.vy&&(t.vy+=1500*e,t.y+=t.vy*e,t.y>=this.G&&(t.y=this.G,t.vy=0,t.sq=.25)),t.sq*=Math.exp(-e*8)}stepIdeas(e){if(this.mode===`live`&&this.hero?.state===`live`){this.tipEnd&&this.T>this.tipEnd&&this.closeTip(),!this.offer&&!this.tipEnd&&!this.origin&&this.flowing&&(this.nextOffer-=e)<0&&this.propose();for(let t of this.ideas)(t===this.offer||this.on.has(t.id))&&t.step?.(this,e)}}leap(e,t,n,r=0){e.air=!0,e.vy=-Math.min(t,Math.sqrt(this.gravity*this.H)),e.jx=n,e.spin=r,e.bob=0}stepHero(e,t){let{G:n,W:r,gravity:i}=this;if(e.age+=t,e.state===`wake`){e.twitch=.13*Math.min(1,e.age*2),e.dx=Math.sin(e.age*45)*3*e.age,e.age>.7&&Object.assign(e,{state:`fall`,twitch:0,dx:0,vy:-260});return}e.k+=(e.goal-e.k)*Math.min(1,t*6),e.sq*=Math.exp(-t*9);let a=e.w*e.k/2;if(e.state===`fall`){e.vy+=i*t,e.y+=e.vy*t,e.y>=n&&e.vy>0&&Object.assign(e,{y:n,vy:0,sq:.3,state:`live`});return}let o=e.act===`panic`,s=e.act===`dance`;e.t+=t*(o?22:s?9:8.5);let c=s?0:(o?330:95)*(.6+.4*Math.min(1,e.h*e.k/160));if(e.air)e.vy+=i*t,e.y+=e.vy*t,e.x+=e.face*e.jx*t,e.spin&&(e.tilt+=t*e.spin),e.y>=n&&e.vy>0&&Object.assign(e,{y:n,air:!1,spin:0,tilt:0,sq:.22});else{e.y=n,e.x+=e.face*c*t;let r=Math.sin(e.t),i=Math.abs(Math.sin(e.t*.6));e.bob=e.legs?Math.abs(r)*e.h*e.k*.035:i*e.h*e.k*.2,e.legs||(e.sq=Math.max(e.sq,.16*(1-Math.min(1,i*3)))),e.tilt=s?r*.2:r*.035,c&&this.on.has(`float`)&&this.T>this.hopAt&&(this.hopAt=this.T+3.2,this.leap(e,330,c*1.1)),c&&this.meetProps(e,a)}(e.x>r-a-6&&e.face>0||e.x<a+6&&e.face<0)&&(e.face*=-1,e.air&&(e.jx*=.3)),e.x=Math.max(Math.min(a+4,r/2),Math.min(Math.max(r-a-4,r/2),e.x))}meetProps(e,t){for(let n of this.props){if(n.vy||n.y<this.G)continue;let r=(n.x-e.x)*e.face-n.w/2-t;if(!(r>=14||r<=-t||(n.x-e.x)*e.face<=0)){if(n.h>this.H*.38)e.face*=-1,e.sq=.15,this.say(`Nope`,`That one\'s too tall, so it turned back.`),this.onEvent({type:`turned_back`});else{let r=Math.sqrt(2*this.gravity*(n.h+30));this.leap(e,r,(n.w+t*2+50)/(2*r/this.gravity))}return}}}startOrigin(){if(this.mode!==`live`)return;this.flush(),this.closeTip();for(let e of[...this.on])this.switchOff(e);this.mate=null;let e=this.strokes.reduce((e,t)=>e+t.p.length,0);this.origin={n:0,total:e,rate:Math.max(e,20)/4},this.hero=null,this.props=[],this.pan=this.grow=0,this.mode=`origin`,this.say(`In the beginning, there was a line.`),this.onEvent({type:`origin_replayed`})}stepOrigin(e){let t=this.origin;if(this.mode!==`origin`||!t||(t.n+=e*t.rate,t.n>t.total*.5&&!t.half&&(t.half=!0,this.say(`Nobody knew yet what it would become.`)),t.n-t.total<=t.rate*.9))return;this.say(`Then it got up.`),this.wake();let n=(e,n)=>this.after(e,()=>{this.origin===t&&this.mode===`live`&&n()});this.drawn.forEach((e,t)=>n((2600+t*1400)/1e3,()=>{e.pan=this.pan,this.addProp(e.ss)}));let r=2600+this.drawn.length*1400;this.accepted.forEach((e,t)=>n((r+t*1400)/1e3,()=>this.switchOn(e))),n((r+100+this.accepted.length*1400)/1e3,()=>{this.say(`And the world began to fill.`,`Your move.`),this.origin=null,this.nextOffer=5})}},le={paper:`rgb(255, 208, 46)`,ink:`rgb(27, 25, 22)`,ground:`rgb(242, 96, 60)`},ue={paper:`rgb(28, 43, 102)`,ink:`rgb(255, 242, 207)`,ground:`rgb(201, 69, 43)`},de=e=>e.dark?ue:le,fe=[`ink`,`#d6213a`,`#1769e0`,`#ffffff`];function pe(e,t,n,r,i,a=0){if(!n.length)return;let o=t.calm?0:Math.floor(t.T*7)%3+1,s=(e,t)=>[e[0]+g(t+a*7,o)*1.4,e[1]+g(t+a*7,o+9)*1.4];e.strokeStyle=r?fe[r]:de(t).ink,e.lineWidth=i,e.beginPath(),e.moveTo(...s(n[0],0));let c=n.at(-1);n.length<3&&e.lineTo(c[0]+.1,c[1]);for(let t=1;t<n.length-1;t++){let r=s(n[t],t),i=s(n[t+1],t+1);e.quadraticCurveTo(r[0],r[1],(r[0]+i[0])/2,(r[1]+i[1])/2)}n.length>2&&e.lineTo(c[0],c[1]),e.stroke()}var me=(e,t,n,r,i)=>pe(e,t,n,r,4.5,i);function he(e,t){e.beginPath();for(let n of t)e.lineTo(n[0],n[1]);e.fill()}function ge(e,t){let n=Math.sin(t.t+e.ph),r=t.air?`air`:t.act;return e.kind===`leg`?r===`air`?e.ph?-.5:.5:r===`dance`?n*.3:n*(r===`panic`?.75:.45):e.kind===`arm`?r===`air`?-e.side*.9:r===`dance`?-e.side*.6+Math.sin(t.t*2+e.ph)*.5:r===`panic`?-e.side*.9+Math.sin(t.t*2+e.ph)*.6:n*.35:Math.sin(t.t*1.3)*.14}function _e(e,t,n){let r=n.state===`live`;if(e.save(),e.translate(n.x,n.y),r){let r=t.G-n.y;e.fillStyle=`#0003`,e.beginPath(),e.ellipse(0,r+5,n.w*n.k*.42/(1+r/200),6,0,0,7),e.fill()}e.translate(n.dx,-n.bob),e.rotate(n.tilt),e.scale(n.k*n.face*(1+n.sq),n.k*(1-n.sq)),n.ss.forEach((i,a)=>{pe(e,t,i.seg.length?i.p.map((e,o)=>{let s=i.seg.find(e=>o<=e.to)||i.seg[0],c=r?ge(s,n):n.twitch*Math.sin(t.T*40+a),l=Math.cos(c),u=Math.sin(c),d=e[0]-s.x,f=e[1]-s.y;return[s.x+d*l-f*u,s.y+d*u+f*l]}):i.p,i.c,6/Math.sqrt(n.k),a)}),e.restore()}function ve(e,t){let{R:n,x:r,y:i}=t.sun(),a=Array.from({length:15},(e,t)=>{let a=.9+t/14*4.48;return[r+Math.cos(a)*n,i+Math.sin(a)*n]}),o=Array.from({length:9},(e,t)=>{let a=-.9+t/8*1.8;return[r+n*1-Math.cos(a)*n*.95,i+Math.sin(a)*n*.78]});me(e,t,[...a,...o],0,230)}function ye(e,t){if(t.on.has(`night`)&&t.dark)return ve(e,t);let{R:n,x:r,y:i}=t.sun(),a=t.calm?0:t.T*.15,o=(e,t)=>[r+Math.cos(e)*t,i+Math.sin(e)*t];e.fillStyle=de(t).ground,e.beginPath(),e.arc(r+2,i+2,n,0,7),e.fill(),me(e,t,Array.from({length:25},(e,t)=>o(t/24*6.283,n*(1+.03*Math.sin(t*2)))),0,200);for(let r=0;r<9;r++){let i=a+r/9*6.283;me(e,t,[o(i,n*1.35),o(i+.03,n*1.55),o(i,n*(r%2?1.75:1.95))],0,210+r)}}function be(e,t,n,r,i=!1,a=`#fff9`){let o=[[-34,11],[-42,0],[-29,-11],[-19,-25],[3,-28],[14,-15],[32,-13],[41,2],[31,12],[-34,11]];if(i)for(let i=0;i<9;i++){let a=f(t.T*1.7+i*.37,1),o=n-30+i*7.5,s=r+18+a*(t.G-r-30);pe(e,t,[[o,s],[o-1,s+11]],2,3,250+i)}let s=o.map(e=>[n+e[0],r+e[1]]);e.fillStyle=a,he(e,s),me(e,t,s,0,260)}function xe(e,t){let n=t.storm;if(!n)return;let r=n.age-1.2;if(r>=0&&r<.6){let i=1-r/.6,a=n.y+22;t.calm||(e.save(),e.globalAlpha=.4*i,e.fillStyle=`#fff`,e.fillRect(0,0,t.W,t.H),e.restore());let o=v([[n.x,a],...n.bolt.map((e,r)=>[n.x+e,a+(t.G-a)*((r+1)/7+(r%2?-.035:.035))]),[n.x,t.G+2]]);e.save(),e.globalAlpha=Math.min(1,i*2.5),pe(e,t,o,0,15,280),pe(e,t,o,3,8,280),e.restore()}e.save(),e.globalAlpha=Math.min(1,n.age*1.4,(3.4-n.age)*1.2),e.translate(n.x,n.y),e.scale(1.5,1.5),be(e,t,0,0,!1,t.dark?`#0b1130cc`:`#4a4658cc`),e.restore()}var Se=[[[242,96,60],[201,69,43],.05,0],[[74,160,92],[44,116,69],.1,0],[[142,112,212],[92,74,158],.08,.2],[[222,92,132],[156,58,94],.04,0]];function Ce(e){let t=f(e.pan+oe/2,se)/oe,n=Math.floor(t)%4,r=Math.max(0,(t%1-.7)/.3),i=r*r*(3-2*r),a=Se[n],o=Se[(n+1)%4],s=(e,t)=>e+(t-e)*i,c=a[+!!e.dark],l=o[+!!e.dark];return{colour:`rgb(${c.map((e,t)=>Math.round(s(e,l[t]))).join()})`,hill:s(a[2],o[2]),peak:s(a[3],o[3])}}function we(e,t,n){if(!t.grow)return;let{W:r,H:i,G:a,pan:o,grow:s}=t;e.save(),e.fillStyle=n.colour,e.globalAlpha=.4,e.beginPath(),e.moveTo(0,a+8);for(let t=0;t<=r+10;t+=10){let c=t-r/2+o*.5,l=(e,t)=>1-Math.abs(f(c+t,e)/e*2-1),u=n.hill*(1.1+.6*Math.sin(c*.009)+.3*Math.sin(c*.021));e.lineTo(t,a-s*i*(u+n.peak*Math.max(l(290,0),l(410,120)*.8)))}e.lineTo(r+10,a+8),e.fill(),e.restore();for(let i=0;i<32;i++){let c=i*125+g(i,3)*60,l=t.wrapX(c+r/2-o);if(l<-60||l>r+60)continue;let u=Math.floor(f(c+oe/2,se)/oe),d=1+g(i,5)*.5,p=(r,a,o=!1)=>{o&&(e.globalAlpha=.55,e.fillStyle=n.colour,he(e,r)),e.globalAlpha=.5,pe(e,t,v(r),0,3,300+i*5+a)};e.save(),e.translate(l,a+3),e.scale(d,d*s),u===0?(p([[0,0],[3,-14],[0,-27]],0),p([[0,-14],[9,-20]],1),p(Array.from({length:9},(e,t)=>[Math.cos(t*.785)*8,-34+Math.sin(t*.785)*8]),2,!0)):u===1?(p([[0,0],[0,-20]],0),p([[-24,-20],[-9,-50],[-16,-50],[0,-88],[16,-50],[9,-50],[24,-20],[-24,-20]],1,!0)):u===2?(p([[-27,0],[-17,-20],[3,-31],[20,-14],[28,0]],0,!0),p([[3,-31],[-2,-18],[4,-10]],1)):(p([[-24,0],[-24,-46],[-30,-44],[2,-72],[30,-44],[24,-46],[24,0]],0,!0),p([[-6,0],[-6,-19],[6,-19],[6,0]],1),p([[9,-40],[17,-40],[17,-31],[9,-31],[9,-40]],2)),e.restore()}}function Te(e,t,n){let{W:r,H:i,G:a,pan:o}=t;e.fillStyle=n,e.beginPath(),e.moveTo(0,i),e.lineTo(0,a);for(let t=0;t<=r+20;t+=20)e.lineTo(t,a+3+Math.sin((t+o)*.021)*2.5+Math.sin((t+o)*.057)*1.5);e.lineTo(r+20,i),e.fill()}function Ee(e,t){if(t.mode===`live`&&t.hero?.state===`live`){t.offer&&(e.save(),e.globalAlpha=t.calm?.4:.38+.14*Math.sin(t.T*3.5),t.offer.ghost(e,t),e.restore());for(let n of t.ideas)t.on.has(n.id)&&n.draw?.(e,t)}}function C(e,t){e.lineCap=e.lineJoin=`round`,e.fillStyle=de(t).paper,e.fillRect(0,0,t.W,t.H),ye(e,t);let n=Ce(t);if(we(e,t,n),xe(e,t),Te(e,t,n.colour),t.idle&&!t.calm&&_e(e,t,t.idle),t.mode===`draw`&&t.strokes.forEach((n,r)=>pe(e,t,n.p,n.c,6,r)),t.mode===`origin`){let n=t.origin.n;t.strokes.forEach((r,i)=>{n>0&&pe(e,t,r.p.slice(0,Math.ceil(n)),r.c,6,i),n-=r.p.length})}for(let n of t.props)e.save(),e.translate(n.x,n.y),e.scale(1+n.sq,1-n.sq),n.ss.forEach((n,r)=>pe(e,t,n.p,n.c,6,r+30)),e.restore();t.hero&&t.mode===`live`&&_e(e,t,t.hero),Ee(e,t),t.pending.forEach((n,r)=>pe(e,t,n.p,n.c,6,r+60)),t.current&&pe(e,t,t.current.p,t.current.c,6,99)}var w=e((e=>{var t=Symbol.for(`react.transitional.element`);function n(e,n,r){var i=null;if(r!==void 0&&(i=``+r),n.key!==void 0&&(i=``+n.key),`key`in n)for(var a in r={},n)a!==`key`&&(r[a]=n[a]);else r=n;return n=r.ref,{$$typeof:t,type:e,key:i,ref:n===void 0?null:n,props:r}}e.Fragment=Symbol.for(`react.fragment`),e.jsx=n,e.jsxs=n})),T=e(((e,t)=>{t.exports=w()}))(),et=[`Ink`,`Red`,`Blue`,`White`],tt=[`walk`,`dance`,`panic`],nt=1/60,E=class{world;run;tick=0;n=0;write;constructor(e,t,n){this.run=e,this.write=n,this.world=new ce(t),this.world.onEvent=e=>this.log({kind:`event`,author:`world`,event:e}),this.log({kind:`start`,author:`canvas`,options:t,version:1})}input(e,t=`human`){this.log({kind:`input`,author:t,input:e}),this.world.apply(e)}step(){this.tick++,this.world.step(nt)}mark(){this.log({kind:`tick`,author:`canvas`})}log(e){this.write({run:this.run,n:this.n++,tick:this.tick,...e})}},D=class{waiting=[];sent=0;socket=null;onSay;constructor(e){this.onSay=e,new URLSearchParams(location.search).has(`token`)&&this.connect()}add(e){this.socket&&this.waiting.push(e)}send(){this.socket?.readyState===WebSocket.OPEN&&this.sent!==this.waiting.length&&(this.socket.send(JSON.stringify({type:`log`,entries:this.waiting.slice(this.sent)})),this.sent=this.waiting.length)}connect(){let e=this.socket=new WebSocket(`ws://${location.host}/live${location.search}`);e.onopen=()=>{this.sent=0,this.send()},e.onmessage=({data:e})=>{let t=JSON.parse(e);if(t.type===`say`&&this.onSay(t.line),t.type===`ack`){let e=this.waiting.findIndex(e=>e.n>t.n),n=e<0?this.waiting.length:e;this.waiting.splice(0,n),this.sent=Math.max(0,this.sent-n)}},e.onclose=()=>setTimeout(()=>this.connect(),1e3)}},rt=null;function it(e){if(!navigator.userActivation||navigator.userActivation.hasBeenActive)try{(rt??=new AudioContext).resume();let t=rt.sampleRate,n=rt.createBuffer(1,Math.floor(t*2.8),t),r=n.getChannelData(0),i=y(e),a=0;for(let e=0;e<r.length;e++){let n=e/t;a=(a+.03*(i()*2-1))/1.01,r[e]=a*3*Math.min(1,n*25)*Math.exp(-n*1.7)*(.65+.35*Math.sin(n*17+Math.sin(n*7)*2))}let o=rt.createBufferSource(),s=rt.createBiquadFilter(),c=rt.createGain();o.buffer=n,s.type=`lowpass`,s.frequency.value=420,c.gain.value=.45,o.connect(s).connect(c).connect(rt.destination),o.start()}catch{}}var at=e=>matchMedia(`(prefers-${e})`),ot=new class{session;link=new D(e=>this.input({type:`say`,line:e},`agent`));listeners=new Set;view;viewKey=``;constructor(){let e=at(`color-scheme: dark`);this.session=new E(crypto.randomUUID(),{seed:crypto.getRandomValues(new Uint32Array(1))[0],W:innerWidth,H:innerHeight,dark:e.matches,calm:at(`reduced-motion: reduce`).matches},e=>this.link.add(e)),this.session.world.onRumble=it,e.addEventListener(`change`,()=>this.input({type:`theme`,dark:e.matches},`canvas`)),addEventListener(`pagehide`,()=>{this.session.mark(),this.link.send()}),this.refresh()}input=(e,t=`human`)=>{this.session.input(e,t),this.refresh()};look(){let e=this.session.world;return{mode:e.mode,caption:e.caption,tip:e.tip,dark:e.dark,act:e.hero?.act??null,drawing:!!e.current,empty:!e.strokes.length}}refresh(){let e=this.look(),t=JSON.stringify(e);if(t!==this.viewKey){this.view=e,this.viewKey=t;for(let e of this.listeners)e()}}subscribe=e=>(this.listeners.add(e),()=>void this.listeners.delete(e));snapshot=()=>this.view;attach(e,t){let n=e.getContext(`2d`),r=this.session.world,i=new AbortController,a=new ResizeObserver(()=>{let{width:t,height:i}=e.getBoundingClientRect(),a=Math.min(devicePixelRatio||1,2);e.width=t*a,e.height=i*a,n.setTransform(a,0,0,a,0,0),(t!==r.W||i!==r.H)&&this.input({type:`resize`,W:t,H:i},`canvas`)});a.observe(e);let o=null,s=t=>{let n=e.getBoundingClientRect(),r=e=>Math.round(e*10)/10;return[r(t.clientX-n.left),r(t.clientY-n.top)]},c=(t,n)=>e.addEventListener(t,n,{signal:i.signal});c(`pointerdown`,n=>{o!==null||n.button||r.mode===`origin`||(o=n.pointerId,e.setPointerCapture(o),this.input({type:`down`,c:t(),at:s(n)}))}),c(`pointermove`,e=>{if(e.pointerId!==o)return;let t=e.getCoalescedEvents?.()??[];this.input({type:`move`,p:(t.length?t:[e]).map(s)})});let l=e=>{e.pointerId===o&&(o=null,this.input({type:`up`}))};c(`pointerup`,l),c(`pointercancel`,l);let u=performance.now(),d=0,f=0,p=e=>{let t=Math.min(.1,(e-u)/1e3);for(u=e,Math.abs(t-.016666666666666666)<.003&&(t=nt),d+=t;d>=nt-1e-9;d-=nt)this.session.step(),this.session.tick%300==0&&this.session.mark();C(n,r),this.refresh(),this.link.send(),f=requestAnimationFrame(p)};return f=requestAnimationFrame(p),()=>{cancelAnimationFrame(f),a.disconnect(),i.abort()}}};Object.assign(window,{trip:ot}),u.createRoot(document.getElementById(`root`)).render(T.jsx(function({trip:e}){let t=l.useSyncExternalStore(e.subscribe,e.snapshot),[n,r]=l.useState(0),i=l.useRef(null),a=l.useRef(0);a.current=n,l.useEffect(()=>e.attach(i.current,()=>a.current),[e]),l.useEffect(()=>{document.documentElement.style.colorScheme=t.dark?`dark`:`light`},[t.dark]);let{mode:o,caption:s,tip:c}=t;return T.jsxs(T.Fragment,{children:[T.jsx(`canvas`,{ref:i,"aria-label":`Drawing area`}),T.jsxs(`header`,{"aria-live":`polite`,children:[T.jsx(`h1`,{children:s.title}),T.jsx(`p`,{children:s.sub})]}),c&&T.jsxs(`aside`,{role:`status`,className:[c.settled&&`settled`,t.drawing&&`busy`].filter(Boolean).join(` `),style:{left:c.at[0],top:c.at[1]},children:[c.text,T.jsxs(`div`,{children:[T.jsx(`button`,{className:`strong`,onClick:()=>e.input({type:`yes`}),children:c.yes}),c.no&&T.jsx(`button`,{onClick:()=>e.input({type:`no`}),children:c.no})]})]}),T.jsxs(`nav`,{children:[o!==`origin`&&T.jsx(`div`,{children:et.map((e,t)=>T.jsx(`button`,{className:`pen`,"aria-label":`${e} pen`,"aria-pressed":n===t,style:{background:t?fe[t]:`var(--ink)`},onClick:()=>r(t)},e))}),o===`draw`?T.jsxs(`div`,{children:[T.jsx(`button`,{disabled:t.empty,onClick:()=>e.input({type:`undo`}),children:`Undo`}),T.jsx(`button`,{className:`strong`,disabled:t.empty,onClick:()=>e.input({type:`go`}),children:`Bring it to life`})]}):T.jsxs(T.Fragment,{children:[T.jsx(`div`,{children:tt.map(n=>T.jsx(`button`,{"aria-pressed":t.act===n,disabled:o!==`live`,onClick:()=>e.input({type:`act`,act:n}),children:n[0].toUpperCase()+n.slice(1)},n))}),T.jsxs(`div`,{children:[T.jsx(`button`,{disabled:o!==`live`,onClick:()=>e.input({type:`origin`}),children:`Watch its origin`}),T.jsx(`button`,{onClick:()=>e.input({type:`fresh`}),children:`Start over`})]})]})]})]})},{trip:ot}));</script>\n    <style rel="stylesheet" crossorigin>@font-face{font-family:Patrick Hand;font-style:normal;font-display:swap;font-weight:400;src:url(data:font/woff2;base64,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)format("woff2"),url(data:font/woff;base64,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)format("woff")}@font-face{font-family:Patrick Hand;font-style:normal;font-display:swap;font-weight:400;src:url(data:font/woff2;base64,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)format("woff2"),url(data:font/woff;base64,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)format("woff")}:root{--lightningcss-light:initial;--lightningcss-dark: ;color-scheme:light dark;--paper:var(--lightningcss-light,#ffd02e)var(--lightningcss-dark,#1c2b66);--ink:var(--lightningcss-light,#1b1916)var(--lightningcss-dark,#fff2cf);--button:var(--lightningcss-light,#fffaf0)var(--lightningcss-dark,#101a42)}@media (prefers-color-scheme:dark){:root{--lightningcss-light: ;--lightningcss-dark:initial}}*{box-sizing:border-box;min-width:0}html,body{height:100%}body{background:var(--paper);color:var(--ink);margin:0;font:18px/1.35 Patrick Hand,Comic Sans MS,cursive;position:relative;overflow:hidden}canvas{touch-action:none;cursor:crosshair;width:100%;height:100%;position:absolute;inset:0}header{pointer-events:none;text-align:center;position:absolute;inset:18px 20px auto}h1{text-wrap:balance;margin:0;font-size:clamp(32px,6vw,52px);font-weight:400;line-height:1.05}p{max-width:46ch;margin:6px auto 0;font-size:19px}nav{flex-wrap:wrap;justify-content:center;gap:8px;display:flex;position:absolute;inset:auto 12px 14px}nav div{gap:8px;display:flex}button{font:inherit;border:2.5px solid var(--ink);background:var(--button);min-height:44px;color:var(--ink);cursor:pointer;border-radius:14px 18px 13px 20px;padding:4px 16px}button:hover{transform:translateY(-2px)}button:disabled{opacity:.45;cursor:default;transform:none}button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}button[aria-pressed=true],.strong{background:var(--ink);color:var(--button)}.pen{border-radius:50%;width:44px;padding:0}.pen[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:2px}aside{background:var(--button);border:2.5px dashed var(--ink);text-align:center;border-radius:16px 20px 14px 22px;width:max-content;max-width:min(250px,80vw);padding:9px 12px 11px;line-height:1.2;position:absolute;transform:translate(-50%,-50%)rotate(-1.5deg)}aside.settled{border-style:solid}aside.busy{opacity:.35;pointer-events:none}aside div{justify-content:center;gap:8px;margin-top:7px;display:flex}@media (prefers-reduced-motion:reduce){button{transform:none!important}}\n/*$vite$:1*/</style>\n  </head>\n  <body>\n    <div id="root"></div>\n  </body>\n</html>\n';
 
 // src/server/transport.ts
 var import_node_fs = require("node:fs");
 var import_node_path = require("node:path");
+var describe3 = ({ id, kind, detail = {} }) => [`move id=${id} kind=${kind}`, ...Object.entries(detail).map(([k, v]) => `${k}=${JSON.stringify(v)}`)].join(" ");
 var outboxPath = (projectDir2) => (0, import_node_path.join)(projectDir2, ".trip", "outbox.log");
 var AgentLink = class {
+  transport = "monitor";
+  queue = [];
+  waiter;
+  projectDir;
+  pushChannel;
   constructor(projectDir2, pushChannel) {
     this.projectDir = projectDir2;
     this.pushChannel = pushChannel;
   }
-  projectDir;
-  pushChannel;
-  transport = "monitor";
-  queue = [];
-  waiter;
   start(transport) {
     this.transport = transport;
     this.queue = [];
@@ -36778,8 +40565,7 @@ var AgentLink = class {
   }
   async notifyAgent(move) {
     if (this.transport === "monitor") {
-      (0, import_node_fs.appendFileSync)(outboxPath(this.projectDir), `move id=${move.id} kind=${move.kind}
-`);
+      (0, import_node_fs.appendFileSync)(outboxPath(this.projectDir), describe3(move) + "\n");
     } else if (this.transport === "channel") {
       await this.pushChannel(move);
     } else {
@@ -36789,6 +40575,7 @@ var AgentLink = class {
   }
   /** Resolves with the queued moves, or with [] after timeoutMs or an abort. */
   wait(timeoutMs, signal) {
+    if (this.transport !== "wait") throw new Error(`Moves arrive by themselves on the ${this.transport} transport. End your turn instead.`);
     return new Promise((resolve) => {
       const done = (moves) => {
         clearTimeout(timer);
@@ -36825,51 +40612,68 @@ var link = new AgentLink(
   (move) => mcp.server.notification({
     method: "notifications/claude/channel",
     params: {
-      content: `move id=${move.id} kind=${move.kind}`,
+      content: describe3(move),
       meta: { move_id: String(move.id), kind: move.kind }
     }
   })
 );
-var browsers = /* @__PURE__ */ new Set();
 var sentAt = /* @__PURE__ */ new Map();
 var nextMove = 1;
-function record2(event) {
-  const entry = { at: Date.now(), ...event };
+function record2(...entries) {
+  const at = Date.now();
   (0, import_node_fs2.mkdirSync)(sessionDir, { recursive: true });
-  (0, import_node_fs2.appendFileSync)((0, import_node_path2.join)(sessionDir, "events.jsonl"), JSON.stringify(entry) + "\n");
-  for (const res of browsers) res.write(`data: ${JSON.stringify(entry)}
-
-`);
-  return entry;
+  (0, import_node_fs2.appendFileSync)((0, import_node_path2.join)(sessionDir, "events.jsonl"), entries.map((e) => JSON.stringify({ at, ...e }) + "\n").join(""));
+  return at;
 }
+var MOVES = ["character_born", "object_drawn", "proposal_accepted", "proposal_refused", "proposal_undone"];
+async function passOn({ type, id: proposal, ...detail }) {
+  if (!MOVES.includes(type)) return;
+  const move = { id: nextMove++, kind: type, detail: proposal ? { proposal, ...detail } : detail };
+  sentAt.set(move.id, record2({ kind: "move", author: "human", move, transport: link.transport }));
+  await link.notifyAgent(move);
+}
+var Entry = external_exports.looseObject({ run: external_exports.string(), n: external_exports.number().int(), tick: external_exports.number().int(), kind: external_exports.enum(["start", "input", "event", "tick"]) });
+var FromPage = external_exports.object({ type: external_exports.literal("log"), entries: external_exports.array(Entry) });
+var live = new import_websocket_server.default({ noServer: true, maxPayload: 16 * 1024 * 1024 });
+var stored = /* @__PURE__ */ new Map();
+live.on("connection", (socket) => {
+  socket.on("error", () => socket.close());
+  socket.on("message", async (data) => {
+    let message;
+    try {
+      message = FromPage.parse(JSON.parse(String(data)));
+    } catch {
+      return socket.close(1008, "not a log");
+    }
+    const fresh = message.entries.filter((e) => e.n > (stored.get(e.run) ?? -1) && stored.set(e.run, e.n));
+    if (fresh.length) record2(...fresh);
+    const last = message.entries.at(-1);
+    if (last) socket.send(JSON.stringify({ type: "ack", n: last.n }));
+    for (const e of fresh) if (e.kind === "event") await passOn(e.event);
+  });
+});
 var origin = "";
 function allowed(req, url2) {
   if (`http://${req.headers.host}` !== origin) return false;
   if (req.headers.origin && req.headers.origin !== origin) return false;
   return url2.searchParams.get("token") === token;
 }
-var web = (0, import_node_http.createServer)(async (req, res) => {
+var web = (0, import_node_http.createServer)((req, res) => {
   const url2 = new URL(req.url ?? "/", "http://127.0.0.1");
-  if (!allowed(req, url2)) {
-    res.writeHead(403).end("forbidden");
-  } else if (req.method === "GET" && url2.pathname === "/") {
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "referrer-policy": "no-referrer" }).end(canvas_default);
-  } else if (req.method === "GET" && url2.pathname === "/events") {
-    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
-    res.write(`data: ${JSON.stringify({ type: "hello", transport: link.transport })}
-
-`);
-    browsers.add(res);
-    req.on("close", () => browsers.delete(res));
-  } else if (req.method === "POST" && url2.pathname === "/move") {
-    req.resume();
-    const move = { id: nextMove++, kind: "poked_the_button" };
-    sentAt.set(move.id, record2({ type: "move", author: "human", ...move, transport: link.transport }).at);
-    await link.notifyAgent(move);
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(move));
-  } else {
-    res.writeHead(404).end();
-  }
+  if (!allowed(req, url2)) return res.writeHead(403).end("forbidden");
+  if (req.method !== "GET" || url2.pathname !== "/") return res.writeHead(404).end();
+  res.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "referrer-policy": "no-referrer",
+    "content-security-policy": `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; connect-src ${origin.replace("http", "ws")}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
+  });
+  res.end(build_default);
+});
+web.on("upgrade", (req, socket, head) => {
+  const url2 = new URL(req.url ?? "/", "http://127.0.0.1");
+  if (!allowed(req, url2) || url2.pathname !== "/live") return socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+  live.handleUpgrade(req, socket, head, (ws) => live.emit("connection", ws, req));
 });
 var listening = new Promise((resolve, reject) => {
   web.once("error", reject);
@@ -36888,7 +40692,7 @@ mcp.registerTool(
   async ({ transport }) => {
     await listening;
     link.start(transport);
-    record2({ type: "open", author: "agent", transport });
+    record2({ kind: "open", author: "agent", transport });
     const address = `${origin}/?token=${token}`;
     (0, import_node_fs2.writeFileSync)((0, import_node_path2.join)(projectDir, ".trip", "current.json"), JSON.stringify({ address, sessionDir, transport }), {
       mode: 384
@@ -36905,16 +40709,17 @@ mcp.registerTool(
   async ({ move_id, line }) => {
     const start = sentAt.get(move_id);
     if (start === void 0) return { ...text(`No move with id ${move_id}.`), isError: true };
-    record2({ type: "say", author: "agent", id: move_id, line, delayMs: Date.now() - start });
+    record2({ kind: "say", author: "agent", id: move_id, line, delayMs: Date.now() - start });
+    for (const page of live.clients) page.send(JSON.stringify({ type: "say", line }));
     return text("shown");
   }
 );
 mcp.registerTool(
   "wait_for_move",
-  { description: "Fallback transport: block until the human makes a move, or a few minutes pass." },
+  { description: "Only for the wait transport: block until the human makes a move, or a few minutes pass." },
   async ({ signal }) => {
     const moves = await link.wait(WAIT_MS, signal);
-    return text(moves.length ? moves.map((m) => `move id=${m.id} kind=${m.kind}`).join("\n") : "No move yet. Call again.");
+    return text(moves.length ? moves.map(describe3).join("\n") : "No move yet. Call again.");
   }
 );
 process.stdin.on("end", () => process.exit(0));

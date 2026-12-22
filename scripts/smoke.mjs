@@ -33,9 +33,18 @@ async function trip(transport, check) {
     monitor = spawn("node", [join(dist, "monitor.cjs"), dir]);
     monitor.stdout.on("data", (d) => (printed += d));
     const url = new URL(await call("open_canvas", { transport }));
-    const poke = () => fetch(`${url.origin}/move${url.search}`, { method: "POST" });
+    const socket = new WebSocket(`${url.origin.replace("http", "ws")}/live${url.search}`);
+    await new Promise((resolve, reject) => Object.assign(socket, { onopen: resolve, onerror: reject }));
+    const heard = [];
+    socket.onmessage = ({ data }) => heard.push(JSON.parse(data));
+    // Sent twice, as after a reconnect. It must count once.
+    const entry = { run: "smoke", n: 0, tick: 1, kind: "event", author: "world", event: { type: "object_drawn", strokes: 2 } };
+    const poke = () => [1, 2].forEach(() => socket.send(JSON.stringify({ type: "log", entries: [entry] })));
     await check({ url, call, poke, pushed, printed: () => printed });
     assert.equal(await call("say", { move_id: 1, line: "boing" }), "shown");
+    await until(() => heard.some((m) => m.type === "say" && m.line === "boing"));
+    assert.match(await call("say", { move_id: 2, line: "twice?" }), /No move/, "a resent entry must not count twice");
+    socket.close();
     console.log("ok", transport);
   } finally {
     monitor?.kill();
@@ -60,21 +69,25 @@ await Promise.all([
   orphan(),
   trip("monitor", async ({ poke, printed }) => {
     await poke();
-    await until(() => printed() === "move id=1 kind=poked_the_button\n");
+    await until(() => printed() === "move id=1 kind=object_drawn strokes=2\n");
   }),
   trip("channel", async ({ poke, pushed }) => {
     await poke();
     await until(() => pushed.length === 1);
     assert.equal(pushed[0].method, "notifications/claude/channel");
-    assert.deepEqual(pushed[0].params.meta, { move_id: "1", kind: "poked_the_button" });
+    assert.deepEqual(pushed[0].params.meta, { move_id: "1", kind: "object_drawn" });
   }),
   trip("wait", async ({ url, call, poke }) => {
     const waiting = call("wait_for_move");
     await poke();
-    assert.equal(await waiting, "move id=1 kind=poked_the_button");
+    assert.equal(await waiting, "move id=1 kind=object_drawn strokes=2");
     assert.equal(await status(url), 200);
     assert.equal(await status(url.origin), 403, "no token");
     assert.equal(await status(url, { headers: { host: "evil.example" } }), 403, "wrong Host");
-    assert.equal(await status(`${url.origin}/move${url.search}`, { method: "POST", headers: { origin: "https://evil.example" } }), 403, "wrong Origin");
+    const upgrade = (search, origin) => status(`${url.origin}/live${search}`, {
+      headers: { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "AAAAAAAAAAAAAAAAAAAAAA==", ...(origin && { origin }) },
+    });
+    assert.equal(await upgrade("", url.origin), 403, "socket without token");
+    assert.equal(await upgrade(url.search, "https://evil.example"), 403, "socket from another site");
   }),
 ]);
