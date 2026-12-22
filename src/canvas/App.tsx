@@ -88,13 +88,13 @@ function Strip({ tool, change, open, setOpen, trip }: StripProps) {
           </div>
         </>
       )}
-      {drawing && (
+      {(drawing || view.canUndo || view.canRedo) && (
         <div className="steps">
-          <button aria-label="Undo" title="Undo" disabled={!view.canUndo} onClick={() => trip.input({ type: "undo" })}>
+          <button aria-label="Undo" title={view.last ? `Undo ${view.last}, and what came of it. Then try something else` : "Undo"} disabled={!view.canUndo} onClick={trip.undo}>
             <Icon><path d="M8 5L4 9l4 4M4 9h10c8 0 8 10 0 10h-3" /></Icon>
           </button>
           {(open || view.canRedo) && (
-            <button aria-label="Redo" title="Redo" disabled={!view.canRedo} onClick={() => trip.input({ type: "redo" })}>
+            <button aria-label="Redo" title={drawing ? "Redo" : "Redo: back to the version you left"} disabled={!view.canRedo} onClick={trip.redo}>
               <Icon><path d="M16 5l4 4-4 4M20 9H10c-8 0-8 10 0 10h3" /></Icon>
             </button>
           )}
@@ -181,7 +181,7 @@ export function App({ trip }: { trip: Trip }) {
       if (e.metaKey || e.ctrlKey) {
         if (key !== "z") return;
         e.preventDefault();
-        return trip.input({ type: e.shiftKey ? "redo" : "undo" });
+        return e.shiftKey ? trip.redo() : trip.undo();
       }
       const kind = Object.entries(KINDS).find(([, [, k]]) => k === key)?.[0] as Tool["kind"] | undefined;
       if (kind && (kind !== "lens" || trip.snapshot().mode === "live")) change({ kind });

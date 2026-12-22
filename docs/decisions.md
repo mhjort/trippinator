@@ -269,3 +269,13 @@ The drawing may be a person, an animal, a car, a ship, something that flies, a s
 - The poses are lean, hands and seat, added to how each kind of body moves. A blob without arms leans and squashes, so every drawing can do everything.
 - A problem, an answer, a door, a dance or a page turn ends the moment at once. With a problem open it does not rest by itself, because its attempts already have pauses.
 - Old logs have no `acts`, so they replay as before.
+
+## 19. Undo, and another try
+
+- **Undo takes back one move of the person**: a drawing, a sentence, a colour, a yes, a look through the glass, even the birth or a new start, together with all that came of it, page turns included. Redo brings that version back. The world runs backwards for less than a second, so that one sees what is undone.
+- **The world is built again from the log** up to that moment (3 to 5 ms for two minutes of story). It is not changed back, so nothing can be forgotten.
+- **Nothing is deleted.** The log gets a line `rewind` with the place where the story goes on. `path()` gives the entries of the version that is told now; the others stay for redo, and for the film.
+- **The agent's memory goes back too**: the facts of the story, and which ideas were on stage. What the person refused stays refused, because that is their taste.
+- **The agent may be in the middle of something.** Until it has answered `human_took_back`, the server turns away everything that would change the page and says why. Otherwise a page for a drawing that never was would open ten seconds later.
+- The engine is exact, the agent is not. The instructions ask it to go another way the next time, because that is why somebody undoes.
+- After a new move, redo is gone from the strip, though the version is still in the log.

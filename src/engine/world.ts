@@ -1045,6 +1045,14 @@ export class World {
   get unfinished() {
     return this.pending.length + this.stuck + this.touchUps.erased + this.touchUps.coloured > 0;
   }
+  /** Has this eraser stroke or this patch of colour changed anything? */
+  get touchedUp() {
+    return this.unfinished || !!this.objectTouched || !!this.rubber?.hit;
+  }
+  /** Nobody looks at this world any more: ends the agents' code in it. */
+  close() {
+    for (const ideas of [this.ideas, ...this.pages.map((p) => (p.kept?.ideas ?? []) as Idea[])]) for (const p of ideas) if (p instanceof ScriptIdea) p.off(this);
+  }
   private finish() {
     if (this.current) return;
     this.flush();

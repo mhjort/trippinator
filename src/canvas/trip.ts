@@ -3,7 +3,7 @@ import { drawPicture, pictureSize, summary, type View } from "../engine/picture.
 import { drawPage, drawStrokes, drawWorld } from "../engine/render.ts";
 import { between } from "../engine/gate.ts";
 import { LOOKS } from "../engine/styles.ts";
-import { Session, STEP } from "../engine/session.ts";
+import { path, replay, Session, STEP } from "../engine/session.ts";
 import type { Sandbox } from "../engine/script.ts";
 import type { Input, World } from "../engine/world.ts";
 import { Link } from "./link.ts";
@@ -42,7 +42,15 @@ export class Trip {
   private drawingNow = false;
   private restUntil = 0;
 
+  /** Places in the log just before each move of the person, and the versions that were left. */
+  private marks: { at: number; what: string; kind: Input["type"] }[] = [];
+  private left: { tip: number; mark: { at: number; what: string; kind: Input["type"] } }[] = [];
+  /** What happened since, on its way back. */
+  private film: { frames: OffscreenCanvas[]; since: number; long: number } | null = null;
+  private sandbox: Sandbox;
+
   constructor(sandbox: Sandbox) {
+    this.sandbox = sandbox;
     const dark = media("color-scheme: dark");
     this.session = new Session(
       crypto.randomUUID(),
@@ -66,9 +74,83 @@ export class Trip {
   }
 
   input = (input: Input, author: "human" | "agent" | "canvas" = "human") => {
+    if (author === "human") this.remember(input);
     this.session.input(input, author);
+    // A tap, or an eraser or a fill that missed, is no move to take back.
+    if (author === "human" && this.marks.at(-1)?.kind === input.type.replace("up", "down")) {
+      const w = this.session.world, missed = input.type === "up" || input.type === "fill" || (input.type === "rub" && input.phase === "tap");
+      if (missed && w.mode === "live" && !w.touchedUp) this.marks.pop();
+    }
     this.refresh();
   };
+
+  // ---- taking a move back
+
+  private remember(i: Input) {
+    const w = this.session.world;
+    if (w.mode === "origin" || (w.mode === "draw" && i.type !== "go") || w.unfinished || w.current) return;
+    const what =
+      i.type === "down" ? "a drawing" : i.type === "fill" ? "a colour" : i.type === "rub" && i.phase === "start" ? "the eraser" : i.type === "talk" ? `the words "${i.text}"`
+      : i.type === "yes" ? "a yes" : i.type === "go" ? "the birth of the character" : i.type === "fresh" ? "a new start" : i.type === "peek" ? "a look through the glass"
+      : i.type === "leaf" && i.to >= w.pages.length ? "a new page" : null;
+    if (!what) return;
+    // An eraser that hit nothing the last time.
+    if (this.marks.at(-1)?.kind === "rub" && !this.rubbed) this.marks.pop();
+    this.rubbed = false;
+    this.marks.push({ at: this.session.mark(), what, kind: i.type });
+    this.left = [];
+  }
+  private rubbed = false;
+
+  /** Undo: line by line while the character is drawn, and move by move afterwards. */
+  undo = () => {
+    const w = this.session.world;
+    if (w.mode === "origin" || w.current || this.drawingNow) return;
+    if (w.mode === "draw" && w.canUndo) return this.input({ type: "undo" });
+    if (this.marks.at(-1)?.kind === "rub" && !this.rubbed) this.marks.pop();
+    const mark = this.marks.pop();
+    this.rubbed = true;
+    if (!mark) return;
+    const tip = this.session.mark();
+    this.left.push({ tip, mark });
+    this.jump(mark.at, mark.what, true, mark.at, tip);
+  };
+  redo = () => {
+    const w = this.session.world;
+    if (w.mode === "origin" || w.current || this.drawingNow) return;
+    if (w.mode === "draw" && w.canRedo) return this.input({ type: "redo" });
+    const back = this.left.pop();
+    if (!back) return;
+    this.marks.push(back.mark);
+    this.jump(back.tip, back.mark.what, false, back.mark.at, back.tip);
+  };
+
+  private jump(to: number, what: string, back: boolean, first: number, last: number) {
+    const { session } = this, { W, H, calm } = session.world, dark = media("color-scheme: dark").matches;
+    if (!calm) this.shoot(first, last, back);
+    session.goTo(to, (now, then) => {
+      const [a, b] = [now, then].map((w) => w.pages.flatMap((_, n) => w.seen(n).props.map((o) => o.id)));
+      return { back, what, things: back ? a.filter((id) => !b.includes(id)) : b.filter((id) => !a.includes(id)), page: then.at + 1, problem: then.problem && !then.problem.solved ? then.problem.text : null };
+    });
+    this.restUntil = 0;
+    // The window and the light are as they are now.
+    if (session.world.W !== W || session.world.H !== H) this.input({ type: "resize", W, H }, "canvas");
+    this.input({ type: "theme", dark }, "canvas");
+  }
+
+  /** Pictures of what happened between two places in the log, to run them backwards or forwards. */
+  private shoot(first: number, last: number, back: boolean) {
+    const { entries, world } = this.session, way = path(entries, last), from = entries.find((e) => e.n === first)!.tick, to = way.at(-1)!.tick;
+    const count = Math.max(2, Math.min(18, Math.ceil((to - from) / 12))), frames: OffscreenCanvas[] = [];
+    replay(way, (w, tick) => {
+      if (tick < from || frames.length > ((tick - from) / Math.max(1, to - from)) * (count - 1)) return;
+      const shot = new OffscreenCanvas(Math.round(world.W / 2), Math.round(world.H / 2)), g = shot.getContext("2d") as unknown as CanvasRenderingContext2D;
+      g.scale(0.5, 0.5);
+      drawWorld(g, w);
+      frames.push(shot);
+    }, this.sandbox).session.world.close();
+    this.film = { frames: back ? frames.reverse() : frames, since: performance.now(), long: 250 + frames.length * 30 };
+  }
 
   private async picture(view: View) {
     const w = this.session.world;
@@ -117,7 +199,9 @@ export class Trip {
     const w = this.session.world;
     return {
       mode: w.mode, caption: w.caption, tip: w.tip, dark: w.dark,
-      drawing: !!w.current, empty: !w.strokes.length, canUndo: w.canUndo, canRedo: w.canRedo,
+      drawing: !!w.current, empty: !w.strokes.length,
+      canUndo: (w.mode === "draw" && w.canUndo) || this.marks.length > 0, canRedo: (w.mode === "draw" && w.canRedo) || this.left.length > 0,
+      last: w.mode === "draw" && w.canUndo ? null : (this.marks.at(-1)?.what ?? null),
       page: w.at, pages: w.pages.length, turning: w.turn ? (between(w.pages, w.turn.from, w.at)?.link.way ?? "turn") : null, name: w.name, font: LOOKS[w.style].font,
     };
   }
@@ -155,14 +239,14 @@ export class Trip {
   }
 
   attach(canvas: HTMLCanvasElement, holding: () => Tool) {
-    const pen = canvas.getContext("2d")!, world = this.session.world, stop = new AbortController();
+    const pen = canvas.getContext("2d")!, stop = new AbortController();
 
     const resize = new ResizeObserver(() => {
       const { width, height } = canvas.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2);
       canvas.width = width * d;
       canvas.height = height * d;
       pen.setTransform(d, 0, 0, d, 0, 0);
-      if (width !== world.W || height !== world.H) this.input({ type: "resize", W: width, H: height }, "canvas");
+      if (width !== this.session.world.W || height !== this.session.world.H) this.input({ type: "resize", W: width, H: height }, "canvas");
     });
     resize.observe(canvas);
 
@@ -190,7 +274,8 @@ export class Trip {
     const on = (type: string, f: (e: PointerEvent) => void) =>
       canvas.addEventListener(type, f as EventListener, { signal: stop.signal });
     on("pointerdown", (e) => {
-      if (pointer !== null || e.button || world.mode === "origin") return;
+      const world = this.session.world;
+      if (pointer !== null || e.button || world.mode === "origin" || this.film) return;
       pointer = e.pointerId;
       canvas.setPointerCapture(pointer);
       this.drawingNow = true;
@@ -213,7 +298,7 @@ export class Trip {
       if (tool.kind === "fill") return;
       if (tool.kind === "lens") return void loop.push(at(e));
       const some = e.getCoalescedEvents?.() ?? [], all = some.length ? some : [e];
-      if (tool.kind === "eraser") return this.input({ type: "rub", p: all.map(at), phase: "move" });
+      if (tool.kind === "eraser") return this.input({ type: "rub", p: all.map(at), phase: "move" }), void (this.rubbed ||= this.session.world.touchedUp);
       this.input({ type: "move", p: all.map(at), ...(tool.kind === "brush" && { w: all.map(widthAt) }) });
     });
     const up = (e: PointerEvent) => {
@@ -240,6 +325,18 @@ export class Trip {
 
     let last = performance.now(), owed = 0, request = 0;
     const frame = (now: number) => {
+      if (this.film) {
+        const { frames, since, long } = this.film, u = (now - since) / long;
+        last = now;
+        if (u >= 1) this.film = null;
+        else {
+          pen.drawImage(frames[Math.max(0, Math.min(frames.length - 1, Math.floor(u * frames.length)))], 0, 0, this.session.world.W, this.session.world.H);
+          this.refresh();
+          this.link.send();
+          return void (request = requestAnimationFrame(frame));
+        }
+      }
+      const world = this.session.world;
       let dt = Math.min(0.1, (now - last) / 1000);
       last = now;
       // On a 60 Hz screen, take exactly one step per frame instead of now and then none or two.

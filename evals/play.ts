@@ -1,5 +1,5 @@
 // Plays one session in Chrome against a running trip and prints what the agent did.
-// Usage: node evals/play.ts <folder of a running trip> <character> [long|ask|ideas|book|game|ways]
+// Usage: node evals/play.ts <folder of a running trip> <character> [long|ask|ideas|book|game|ways|undo]
 // ideas answers every proposal, yes and no in turn, and keeps talking. TRIP_MINUTES sets how long (default 2.5).
 // ask makes five plain requests and takes a picture after each.
 // long adds a refusal, overlapping moves, an accepted idea and a silence. It takes about three minutes.
@@ -112,6 +112,23 @@ if (mode === "game") {
   }
   await page.screenshot({ path: join(out, "end.png") });
   console.log(`problems met ${n}, page errors ${JSON.stringify(errors)}`);
+}
+if (mode === "undo") {
+  // Takes the talk back and says it again, then the drawing. Does the story go another way, and is the first one forgotten?
+  for (const [n, again] of [["talk", async () => { await page.getByRole("textbox").fill(part.talk); await page.keyboard.press("Enter"); }], ["object", () => draw(part.object)]] as const) {
+    await page.getByRole("button", { name: "Undo" }).click();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: join(out, `undo-${n}-back.png`) });
+    await answer(`undo-${n}-gone`, 12_000);
+    wait = answer(`undo-${n}-again`);
+    await again();
+    await wait;
+    if (n === "talk") {
+      // Now the words are gone again, so that the next undo reaches the drawing. The agent is still busy.
+      await page.getByRole("button", { name: "Undo" }).click();
+      await page.waitForTimeout(1500);
+    }
+  }
 }
 if (mode === "ways") {
   // Draws a door, and then holds the magnifying glass over something. Does the agent go there?

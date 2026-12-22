@@ -20,7 +20,7 @@ import { FORM_NOTES, FORMS } from "../engine/form.ts";
 import { WAYS } from "../engine/gate.ts";
 import { PLACES } from "../engine/wishes.ts";
 import type { Proposal, Sandbox } from "../engine/script.ts";
-import type { Entry as LogEntry } from "../engine/session.ts";
+import { type Entry as LogEntry, path } from "../engine/session.ts";
 import { createSandbox } from "../sandbox/index.ts";
 import { Proposals } from "./proposals.ts";
 import { rehearse, type Tape } from "./rehearse.ts";
@@ -84,13 +84,28 @@ async function passOn({ type, id: proposal, ...detail }: WorldEvent) {
 
 // ---- the browser's side
 
-const Entry = z.looseObject({ run: z.string(), n: z.number().int(), tick: z.number().int(), kind: z.enum(["start", "input", "event", "tick"]) });
+const Entry = z.looseObject({ run: z.string(), n: z.number().int(), tick: z.number().int(), kind: z.enum(["start", "input", "event", "tick", "rewind"]) });
 const Picture = z.object({ type: z.literal("picture"), id: z.number(), png: z.string(), summary: z.unknown() });
 const FromPage = z.discriminatedUnion("type", [z.object({ type: z.literal("log"), entries: z.array(Entry) }), Picture]);
 
 const live = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
-/** The log of the page in front, for rehearsals. */
-let frontLog: LogEntry[] = [];
+/** The log of the page in front, for rehearsals: only the version that is told now. All of it is in `versions`. */
+let frontLog: LogEntry[] = [], versions: LogEntry[] = [];
+/** The person has taken something back, and the agent may still be busy with it. Until it answers this move, it can change nothing. */
+let takenBack: Move | null = null;
+
+async function rewound(e: Extract<LogEntry, { kind: "rewind" }>) {
+  const { back, what, things, page, problem } = e;
+  story.backTo(path(versions));
+  proposals.backTo(path(versions).flatMap((e) => (e.kind === "event" ? [e.event] : [])));
+  const move: Move = {
+    id: nextMove++, kind: back ? "human_took_back" : "human_brought_back",
+    detail: { what, ...(things.length && { [back ? "things_gone" : "things_back"]: things }), page, ...(problem && { problem }) },
+  };
+  takenBack = move;
+  sentAt.set(move.id, record({ kind: "move", author: "human", move, transport: link.transport }));
+  await link.notifyAgent(move);
+}
 /** Last entry stored per run. A page resends what was not confirmed when it reconnects. */
 const stored = new Map<string, number>();
 
@@ -103,7 +118,14 @@ function openPage() {
   if (front?.readyState !== 1) throw new Error("The canvas is not open in a browser. Give the human the address again.");
   return front;
 }
-const doOnPage = (...inputs: Input[]) => openPage().send(JSON.stringify({ type: "do", inputs }));
+/** Work on something that has been taken back must not reach the page any more. */
+function notTakenBack() {
+  if (takenBack) throw new Error(`Not done, because meanwhile: ${describe(takenBack)}. Forget what you were doing. First answer that with say and move_id ${takenBack.id}, in a message of its own.`);
+}
+function doOnPage(...inputs: Input[]) {
+  notTakenBack();
+  openPage().send(JSON.stringify({ type: "do", inputs }));
+}
 
 function takePicture(want: { view: View } | { tapes: Tape[]; size: [number, number] }) {
   const id = nextPicture++, from = openPage();
@@ -136,12 +158,16 @@ live.on("connection", (socket: WebSocket) => {
     const fresh = message.entries.filter((e) => e.n > (stored.get(e.run) ?? -1) && stored.set(e.run, e.n));
     if (fresh.length) record(...fresh);
     for (const e of fresh as unknown as LogEntry[]) {
-      if (e.kind === "start") frontLog = [];
-      if (e.kind !== "tick" && (e.kind === "start" || e.run === frontLog[0]?.run)) frontLog.push(e);
+      if (e.kind === "start") frontLog = versions = [];
+      if (e.kind === "start" || e.run === versions[0]?.run) versions = [...versions, e];
+      if (e.kind === "rewind") frontLog = path(versions).filter((e) => e.kind !== "tick");
+      else if (e.kind !== "tick" && (e.kind === "start" || e.run === frontLog[0]?.run)) frontLog.push(e);
     }
     const last = message.entries.at(-1);
     if (last) socket.send(JSON.stringify({ type: "ack", n: last.n }));
-    for (const e of fresh) if (e.kind === "event") await passOn(e.event as WorldEvent);
+    for (const e of fresh)
+      if (e.kind === "event") await passOn(e.event as WorldEvent);
+      else if (e.kind === "rewind") await rewound(e as unknown as Extract<LogEntry, { kind: "rewind" }>);
   });
 });
 
@@ -268,6 +294,7 @@ mcp.registerTool(
   async ({ move_id, line, promise }) => {
     const start = move_id === undefined ? undefined : sentAt.get(move_id);
     if (move_id !== undefined && start === undefined) return { ...text(`No move with id ${move_id}.`), isError: true };
+    if (takenBack && move_id !== undefined && move_id >= takenBack.id) takenBack = null;
     doOnPage({ type: "say", line, ...(promise && { wish: { id: promise.wish, what: promise.what, where: promise.where, thing: promise.thing } }) });
     record({ kind: "say", author: "agent", id: move_id, line, ...(start && { delayMs: Date.now() - start }) });
     return text("shown");
@@ -557,7 +584,10 @@ mcp.registerTool(
   },
   async ({ add, remove }) => {
     if (!add.length && !remove.length) return { ...text("Nothing to change."), isError: true };
+    notTakenBack();
     story.update(add, remove);
+    const now = versions.at(-1);
+    if (now) story.keepAt(now.run, now.n);
     record({ kind: "story", author: "agent", add, remove, revision: story.revision });
     return text(String(story));
   },

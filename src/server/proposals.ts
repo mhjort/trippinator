@@ -41,6 +41,16 @@ export class Proposals {
     if (p && status) this.mark(p, status as Status);
   }
 
+  /** The person has gone to another version of the story. An idea that was not on stage there can be offered again. */
+  backTo(events: WorldEvent[]) {
+    for (const p of this.all) {
+      if (!["offered", "accepted", "undone", "retired"].includes(p.status)) continue;
+      const last = events.findLast((e) => e.id === p.id && /^proposal_(offered|accepted|undone|retired)$/.test(e.type));
+      const status = (last?.type.slice(9) ?? "waiting") as Status;
+      if (status !== p.status) this.mark(p, status);
+    }
+  }
+
   private save(p: Kept) {
     const dir = join(this.dir, p.id), { code, ...rest } = p;
     mkdirSync(dir, { recursive: true });
