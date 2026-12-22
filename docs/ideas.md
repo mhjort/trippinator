@@ -2,18 +2,13 @@
 
 From playing with it. Not built yet, unless it says so.
 
-## Better drawing tools
+## More drawing tools
 
-For people who can draw, without scaring those who cannot. The first screen stays as simple as now: draw, bring it to life.
+The first set is built: see [decisions.md](decisions.md), part 7. Perhaps later:
 
-- **Brush that feels like a brush**: line width follows pen pressure, or speed when there is no pen. The `perfect-freehand` library does this and is small.
-- **Three or four widths**, more colours (the agent already has gold, green, brown, pink and black), and **fill**.
-- **Eraser** for whole strokes, and **redo** next to undo.
-- **Smoothing** that takes the tremble out without redrawing the line.
-- **Mirror**, for faces and bodies.
-- Perhaps later: move, scale and rotate a stroke; a layer behind the body; an onion of the original while changing a living character.
-
-To keep in mind: a stroke needs a width per point (`Stroke` has only a colour and fill now), the rig must ignore filled areas when it looks for limbs, and the log and the replay must carry it all. Old logs must still play.
+- Move, scale and rotate a line.
+- Undo on a living character. The eraser works there, undo does not.
+- An outline of the original while changing a living character.
 
 ## Storybook: pages instead of a side-scroller
 

@@ -1,6 +1,6 @@
 // Still pictures and a few facts, so that an agent can see what the person drew.
 import { mod, type Stroke } from "./geometry.ts";
-import { drawStroke, drawWorld, palette, type Pen } from "./render.ts";
+import { drawStrokes, drawWorld, palette, type Pen } from "./render.ts";
 import type { Part } from "./rig.ts";
 import { frame, LOOP, PEN, type World, ZONE } from "./world.ts";
 
@@ -21,7 +21,7 @@ export function summary(w: World) {
     character: h && {
       name: w.name || null,
       doing: h.act,
-      strokes: parts(w).map(({ n, part }) => `${n}:${part}`).join(" "),
+      strokes: parts(w).map(({ s, n, part }) => `${n}:${s.u ? "colour" : part}`).join(" "),
     },
     goal: w.goal,
     objects: w.props.length,
@@ -48,13 +48,13 @@ export function drawPicture(g: Pen, w: World, view: View) {
   if (!strokes.length) return;
   const { k, toPicture } = frame(strokes, W);
   const all = view === "object" ? strokes : w.figure().map((f) => f.s);
-  if (view !== "rig") return all.forEach((s, i) => drawStroke(g, w, s, s.p.map(toPicture), PEN * Math.min(k, 1.5), i));
+  if (view !== "rig") return drawStrokes(g, w, all, PEN * Math.min(k, 1.5), 0, (s) => s.p.map(toPicture));
 
   // Every stroke in the colour of its part, with its number.
   const figure = parts(w);
   for (const { s, part } of figure) {
     g.strokeStyle = PART_COLOURS[part];
-    g.lineWidth = 5;
+    g.lineWidth = s.u ? 1.5 : 5;
     g.beginPath();
     s.p.map(toPicture).forEach((q) => g.lineTo(q[0], q[1]));
     g.stroke();

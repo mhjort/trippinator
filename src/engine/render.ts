@@ -1,7 +1,6 @@
 // Draws a world. Never changes it: the same world always gives the same picture.
-import { jitter, mod, oval, type Point, sharp, type Stroke } from "./geometry.ts";
-import type { Hero } from "./hero.ts";
-import type { Limb } from "./rig.ts";
+import { box, jitter, mod, oval, type Point, sharp, type Stroke } from "./geometry.ts";
+import { type Hero, posed } from "./hero.ts";
 import { type Emote, LOOP, PEN, type World, ZONE } from "./world.ts";
 
 /** The part of a canvas context the engine uses. */
@@ -16,7 +15,7 @@ export const COLOURS = ["ink", "#d6213a", "#1769e0", "#ffffff", "#f5a800", "#2f9
 export const COLOUR_NAMES = ["ink", "red", "blue", "white", "gold", "green", "brown", "pink", "black"] as const;
 
 /** A hand-drawn line that shivers a little, seven times a second. */
-export function line(g: Pen, w: World, P: Point[], c: number, width: number, seed = 0) {
+export function line(g: Pen, w: World, P: Point[], c: number, width: number, seed = 0, brush?: number[]) {
   if (!P.length) return;
   const f = w.calm ? 0 : (Math.floor(w.T * 7) % 3) + 1;
   const shaky = (q: Point, i: number): Point => [
@@ -24,13 +23,24 @@ export function line(g: Pen, w: World, P: Point[], c: number, width: number, see
     q[1] + jitter(i + seed * 7, f + 9) * 1.4,
   ];
   g.strokeStyle = c ? COLOURS[c] : palette(w).ink;
-  g.lineWidth = width;
+  // A brush changes its width on the way, in steps too small to see.
+  const wide = (i: number) => Math.max(0.5, Math.round(width * (brush?.[i] ?? 1) * 2) / 2);
+  let now = brush ? wide(0) : width;
+  g.lineWidth = now;
   g.beginPath();
   g.moveTo(...shaky(P[0], 0));
   const last = P.at(-1)!;
   if (P.length < 3) g.lineTo(last[0] + 0.1, last[1]);
   for (let i = 1; i < P.length - 1; i++) {
     const b = shaky(P[i], i), d = shaky(P[i + 1], i + 1);
+    if (brush && wide(i) !== now) {
+      const a = shaky(P[i - 1], i - 1);
+      g.stroke();
+      g.lineWidth = now = wide(i);
+      g.beginPath();
+      if (i === 1) g.moveTo(a[0], a[1]);
+      else g.moveTo((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    }
     g.quadraticCurveTo(b[0], b[1], (b[0] + d[0]) / 2, (b[1] + d[1]) / 2);
   }
   if (P.length > 2) g.lineTo(last[0], last[1]);
@@ -44,26 +54,27 @@ export function drawStroke(g: Pen, w: World, s: Stroke, P: Point[], width: numbe
     g.fillStyle = s.c ? COLOURS[s.c] : palette(w).ink;
     fillShape(g, P);
   }
-  line(g, w, P, s.c, width, seed);
+  line(g, w, P, s.c, width * (s.s ?? 1), seed, s.w);
+}
+
+/** Many strokes. Colours filled in by the person lie under all of the lines, large ones first, as in a colouring book. */
+export function drawStrokes(g: Pen, w: World, all: Stroke[], width: number, seed = 0, points: (s: Stroke, i: number) => Point[] = (s) => s.p) {
+  const fills = all.flatMap((s, i) => {
+    if (!s.u && s.in === undefined) return [];
+    const b = box([s]);
+    return [{ c: s.u ? s.c : s.in!, P: points(s, i), size: b.w * b.h }];
+  });
+  for (const { c, P } of fills.sort((a, b) => b.size - a.size)) {
+    g.fillStyle = c ? COLOURS[c] : palette(w).ink;
+    fillShape(g, P);
+  }
+  all.forEach((s, i) => s.u || drawStroke(g, w, s, points(s, i), width, seed + i));
 }
 
 function fillShape(g: Pen, P: Point[]) {
   g.beginPath();
   for (const p of P) g.lineTo(p[0], p[1]);
   g.fill();
-}
-
-/** Angle of a limb. */
-function pose(e: Limb, h: Hero) {
-  const s = Math.sin(h.t + e.ph), m = h.air ? "air" : h.act;
-  if (e.kind === "leg") return m === "air" ? (e.ph ? -0.5 : 0.5) : m === "dance" ? s * 0.3 : s * (m === "panic" ? 0.75 : 0.45);
-  if (e.kind === "arm") {
-    if (m === "air") return -e.side * 0.9;
-    if (m === "dance") return -e.side * 0.6 + Math.sin(h.t * 2 + e.ph) * 0.5;
-    if (m === "panic") return -e.side * 0.9 + Math.sin(h.t * 2 + e.ph) * 0.6;
-    return s * 0.35;
-  }
-  return Math.sin(h.t * 1.3) * 0.14;
 }
 
 export function drawHero(g: Pen, w: World, h: Hero) {
@@ -80,15 +91,7 @@ export function drawHero(g: Pen, w: World, h: Hero) {
   g.translate(h.dx, -h.bob);
   g.rotate(h.tilt);
   g.scale(h.k * h.face * (1 + h.sq), h.k * (1 - h.sq));
-  h.ss.forEach((s, n) => {
-    const points = !s.seg.length ? s.p : s.p.map((q, i): Point => {
-      const e = s.seg.find((e) => i <= e.to) || s.seg[0];
-      const r = live ? pose(e, h) : h.twitch * Math.sin(w.T * 40 + n);
-      const c = Math.cos(r), d = Math.sin(r), x = q[0] - e.x, y = q[1] - e.y;
-      return [e.x + x * c - y * d, e.y + x * d + y * c];
-    });
-    drawStroke(g, w, s, points, PEN / Math.sqrt(h.k), n);
-  });
+  drawStrokes(g, w, h.ss, PEN / Math.sqrt(h.k), 0, (_, n) => posed(h, n, w.T));
   g.restore();
 }
 
@@ -310,25 +313,28 @@ export function drawWorld(g: Pen, w: World) {
   drawStorm(g, w);
   drawGround(g, w, L.colour);
   if (w.idle && !w.calm) drawHero(g, w, w.idle);
-  if (w.mode === "draw") w.strokes.forEach((s, i) => line(g, w, s.p, s.c, PEN, i));
+  if (w.mode === "draw") drawStrokes(g, w, w.strokes, PEN);
   if (w.mode === "origin") {
     let n = w.origin!.n;
-    w.strokes.forEach((s, i) => {
-      if (n > 0) line(g, w, s.p.slice(0, Math.ceil(n)), s.c, PEN, i);
+    const begun = w.strokes.flatMap((s): Stroke[] => {
+      const left = n;
       n -= s.p.length;
+      if (left <= 0 || (s.u && n < 0)) return [];
+      return [n >= 0 ? s : { ...s, in: undefined, p: s.p.slice(0, Math.ceil(left)) }];
     });
+    drawStrokes(g, w, begun, PEN);
   }
   if (w.mode === "live" && w.hero?.state === "live") for (const p of w.ideas) if (w.on.has(p.id)) p.back?.(g, w);
   for (const o of w.props) {
     g.save();
     g.translate(o.x, o.y);
     g.scale(1 + o.sq, 1 - o.sq);
-    o.ss.forEach((s, i) => drawStroke(g, w, s, s.p, PEN, i + 30));
+    drawStrokes(g, w, o.ss, PEN, 30);
     g.restore();
   }
   if (w.hero && w.mode === "live") drawHero(g, w, w.hero);
   drawIdeas(g, w);
   drawLabels(g, w);
-  w.pending.forEach((s, i) => line(g, w, s.p, s.c, PEN, i + 60));
-  if (w.current) line(g, w, w.current.p, w.current.c, PEN, 99);
+  drawStrokes(g, w, w.pending, PEN, 60);
+  drawStrokes(g, w, w.drawing(), PEN, 99);
 }

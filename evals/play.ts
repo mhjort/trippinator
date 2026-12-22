@@ -26,6 +26,8 @@ await page.goto(address);
 await page.waitForTimeout(500);
 
 async function draw(sketch: Sketch) {
+  const tools = page.getByRole("button", { name: "Tools" }), folded = (await tools.getAttribute("aria-expanded")) === "false";
+  if (folded) await tools.click();
   let colour = "";
   for (const [c, points] of sketch) {
     if (c !== colour) await page.getByRole("button", { name: `${(colour = c)} pen` }).click();
@@ -34,6 +36,7 @@ async function draw(sketch: Sketch) {
     for (const p of points.slice(1)) await page.mouse.move(...p);
     await page.mouse.up();
   }
+  if (folded) await tools.click();
 }
 /** Waits for the agent's line after a move, then a little longer for whatever it does next. */
 async function answer(name: string, timeout = 30_000) {

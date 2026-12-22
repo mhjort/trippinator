@@ -18,6 +18,15 @@ async function toPng(size: [number, number], draw: (g: CanvasRenderingContext2D)
   return btoa(binary);
 }
 
+/** What the person holds. */
+export interface Tool {
+  kind: "pen" | "brush" | "fill" | "eraser";
+  colour: number;
+  size: number;
+  smooth: boolean;
+  mirror: boolean;
+}
+
 /** Runs the world on this page: clock, canvas, pen and connection. React only shows `view`. */
 export class Trip {
   readonly session: Session;
@@ -84,7 +93,7 @@ export class Trip {
     const w = this.session.world;
     return {
       mode: w.mode, caption: w.caption, tip: w.tip, dark: w.dark,
-      act: w.hero?.act ?? null, drawing: !!w.current, empty: !w.strokes.length,
+      act: w.hero?.act ?? null, drawing: !!w.current, empty: !w.strokes.length, canUndo: w.canUndo, canRedo: w.canRedo,
     };
   }
   private refresh() {
@@ -102,7 +111,7 @@ export class Trip {
 
   // ---- the canvas
 
-  attach(canvas: HTMLCanvasElement, colour: () => number) {
+  attach(canvas: HTMLCanvasElement, holding: () => Tool) {
     const pen = canvas.getContext("2d")!, world = this.session.world, stop = new AbortController();
 
     const resize = new ResizeObserver(() => {
@@ -114,7 +123,21 @@ export class Trip {
     });
     resize.observe(canvas);
 
-    let pointer: number | null = null;
+    let pointer: number | null = null, tool = holding(), from: Point = [0, 0];
+
+    // Brush width: pressure when there is a pen that knows it, or else speed. Slow is thick, fast is thin.
+    let width = 0, before: { at: Point; time: number } | null = null;
+    const widthAt = (e: PointerEvent) => {
+      const here = at(e);
+      if (e.pointerType === "pen") width = 0.25 + e.pressure * 1.5;
+      else if (!before) width = 0.35;
+      else {
+        const speed = Math.hypot(here[0] - before.at[0], here[1] - before.at[1]) / Math.max(1, e.timeStamp - before.time);
+        width += (Math.max(0.35, 1.5 - speed * 0.55) - width) * 0.18;
+      }
+      before = { at: here, time: e.timeStamp };
+      return Math.round(width * 100) / 100;
+    };
     const at = (e: PointerEvent): Point => {
       const r = canvas.getBoundingClientRect(), round = (n: number) => Math.round(n * 10) / 10;
       return [round(e.clientX - r.left), round(e.clientY - r.top)];
@@ -125,17 +148,36 @@ export class Trip {
       if (pointer !== null || e.button || world.mode === "origin") return;
       pointer = e.pointerId;
       canvas.setPointerCapture(pointer);
-      this.input({ type: "down", c: colour(), at: at(e) });
+      tool = holding();
+      from = at(e);
+      if (tool.kind === "fill") return this.input({ type: "fill", c: tool.colour, at: from });
+      if (tool.kind === "eraser") return this.input({ type: "rub", p: [from], phase: "start" });
+      before = null;
+      this.input({
+        type: "down", c: tool.colour, at: from,
+        ...(tool.size !== 1 && { s: tool.size }),
+        ...(tool.kind === "brush" && { w: widthAt(e) }),
+        ...(tool.smooth && { smooth: true }),
+        ...(tool.mirror && world.mode === "draw" && { mirror: Math.round(world.W / 2) }),
+      });
     });
     on("pointermove", (e) => {
       if (e.pointerId !== pointer) return;
-      const all = e.getCoalescedEvents?.() ?? [];
-      this.input({ type: "move", p: (all.length ? all : [e]).map(at) });
+      if (tool.kind === "fill") return;
+      const some = e.getCoalescedEvents?.() ?? [], all = some.length ? some : [e];
+      if (tool.kind === "eraser") return this.input({ type: "rub", p: all.map(at), phase: "move" });
+      this.input({ type: "move", p: all.map(at), ...(tool.kind === "brush" && { w: all.map(widthAt) }) });
     });
     const up = (e: PointerEvent) => {
       if (e.pointerId !== pointer) return;
       pointer = null;
-      this.input({ type: "up" });
+      if (tool.kind === "fill") return;
+      if (tool.kind === "eraser") {
+        const to = at(e);
+        if (Math.hypot(to[0] - from[0], to[1] - from[1]) < 8) this.input({ type: "rub", p: [to], phase: "tap" });
+        return;
+      }
+      this.input({ type: "up", ...(tool.kind === "brush" && e.pointerType !== "pen" && { taper: true }) });
     };
     on("pointerup", up);
     on("pointercancel", up);

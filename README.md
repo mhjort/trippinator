@@ -2,7 +2,7 @@
 
 *Hallucinate responsibly.* A Claude Code plugin for playing with an agent instead of assigning it work. See [PLAN.md](PLAN.md) and [docs/decisions.md](docs/decisions.md).
 
-**Status: milestone 3.** Draw someone and bring them to life. The agent looks at your drawing, names them, and plays along: it talks, reacts, draws things of its own and remembers the story. Draw more, also on the character itself, or type to it on the page. Meanwhile its helpers invent surprises for your story, which you can take or refuse. Everything is logged and can be replayed exactly. Some [sample sessions](docs/sessions.md).
+**Status: milestone 3.** Draw someone, with a simple pen or with brush, fill and mirror, and bring them to life. The agent looks at your drawing, names them, and plays along: it talks, reacts, draws things of its own and remembers the story. Draw more, also on the character itself, or type to it on the page. Meanwhile its helpers invent surprises for your story, which you can take or refuse. Everything is logged and can be replayed exactly. Some [sample sessions](docs/sessions.md).
 
 ## Try it
 

@@ -40,6 +40,7 @@ test("draw, come alive, hear the agent, lose the connection, and replay it all",
     page.on("pageerror", (e) => problems.push(String(e)));
     const sockets: string[] = [];
     page.on("websocket", (s) => sockets.push(s.url()));
+    page.setDefaultTimeout(8000);
     await page.goto(address);
     const shot = async (name: string) => void (shots && (await page.screenshot({ path: join(shots, name + ".png") })));
     const title = (text: string) => page.getByRole("heading", { name: text }).waitFor({ timeout: 15_000 });
@@ -67,6 +68,7 @@ test("draw, come alive, hear the agent, lose the connection, and replay it all",
     await page.waitForTimeout(1500);
     await shot("3-alive");
 
+    await page.getByRole("button", { name: "Tools" }).click();
     await page.getByRole("button", { name: "Red pen" }).click();
     await pen(page, [[700, 540], [710, 500], [740, 480], [770, 500], [780, 540]]);
     assert.match(await call("wait_for_move"), /kind=object_drawn strokes=1/);
@@ -95,6 +97,7 @@ test("draw, come alive, hear the agent, lose the connection, and replay it all",
 
     // Drop the connection. Things drawn meanwhile must still reach the log.
     await page.evaluate(() => (window as any).trip.link.socket.close());
+    await page.getByRole("button", { name: "More" }).click();
     await page.getByRole("button", { name: "Dance" }).click();
     await page.waitForTimeout(2000);
     assert.equal(sockets.length, 2, "it should have reconnected");

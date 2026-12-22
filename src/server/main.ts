@@ -62,7 +62,7 @@ const proposals = new Proposals(join(sessionDir, "proposals"));
 let sandbox: Promise<Sandbox> | null = null;
 
 /** World events that are worth the agent's attention. Strokes and thunder are not. */
-const MOVES: WorldEvent["type"][] = ["character_born", "object_drawn", "proposal_accepted", "proposal_refused", "proposal_undone", "human_spoke", "human_went_quiet", "started_over", "treasure_found", "goal_reached", "proposal_ignored", "proposal_broke", "human_changed_character"];
+const MOVES: WorldEvent["type"][] = ["character_born", "object_drawn", "proposal_accepted", "proposal_refused", "proposal_undone", "human_spoke", "human_went_quiet", "started_over", "treasure_found", "goal_reached", "proposal_ignored", "proposal_broke", "human_changed_character", "human_changed_object"];
 
 async function passOn({ type, id: proposal, ...detail }: WorldEvent) {
   proposals.heard({ type, id: proposal, ...detail });
@@ -305,7 +305,7 @@ mcp.registerTool(
         )
         .max(16).optional()
         .describe("Lines through points, placed on the picture from look character: x 0 left to 100 right, y 0 top to 100 bottom. Repeat the first point to close a shape."),
-      recolour: z.strictObject({ colour: Colour, strokes: z.array(z.number().int()).optional().describe("Numbers from look rig. Leave out for everything.") }).optional(),
+      recolour: z.strictObject({ colour: Colour, inside: z.boolean().default(false).describe("Colour the area inside closed lines instead of the lines. Give the stroke numbers."), strokes: z.array(z.number().int()).optional().describe("Numbers from look rig. Leave out for everything.") }).optional(),
       erase: z.array(z.number().int()).optional().describe("Numbers from look rig."),
       size: z.number().min(0.3).max(2).optional().describe("1 is as drawn."),
     }),
@@ -313,7 +313,7 @@ mcp.registerTool(
   async ({ draw, recolour, erase, size }) => {
     const inputs: Input[] = [];
     if (erase) inputs.push({ type: "erase", strokes: erase });
-    if (recolour) inputs.push({ type: "recolour", c: Colour.options.indexOf(recolour.colour), strokes: recolour.strokes });
+    if (recolour) inputs.push({ type: "recolour", c: Colour.options.indexOf(recolour.colour), strokes: recolour.strokes, inside: recolour.inside });
     if (draw) inputs.push({ type: "draw_on", strokes: draw.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, part: s.part, p: s.points })) });
     if (size) inputs.push({ type: "resize_hero", size });
     if (!inputs.length) return { ...text("Nothing to do."), isError: true };

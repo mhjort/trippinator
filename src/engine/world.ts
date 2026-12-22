@@ -1,6 +1,7 @@
-import { box, dist, length, mod, type Point, seeded, type Stroke, through } from "./geometry.ts";
-import { type Act, birth, type Hero, potato } from "./hero.ts";
+import { box, dist, inside, length, mod, type Point, seeded, type Stroke, through } from "./geometry.ts";
+import { type Act, birth, type Hero, posed, potato } from "./hero.ts";
 import { type Idea, IDEAS } from "./ideas.ts";
+import { fillAt, filled, mirrored, smooth, taper, touched } from "./paint.ts";
 import type { Part, RigFix } from "./rig.ts";
 import { type Mods, type Proposal, type Sandbox, ScriptIdea } from "./script.ts";
 
@@ -8,10 +9,16 @@ import { type Mods, type Proposal, type Sandbox, ScriptIdea } from "./script.ts"
 export type Input =
   | { type: "resize"; W: number; H: number }
   | { type: "theme"; dark: boolean }
-  | { type: "down"; c: number; at: Point }
-  | { type: "move"; p: Point[] }
-  | { type: "up" }
+  /** s: width, w: brush width here, mirror: where the axis is. */
+  | { type: "down"; c: number; at: Point; s?: number; w?: number; smooth?: boolean; mirror?: number }
+  | { type: "move"; p: Point[]; w?: number[] }
+  | { type: "up"; taper?: boolean }
+  /** Colours the area around a point, like a paint bucket. */
+  | { type: "fill"; c: number; at: Point }
+  /** The eraser. A tap that hits no line takes away the colour there. */
+  | { type: "rub"; p: Point[]; phase: "start" | "move" | "tap" }
   | { type: "undo" }
+  | { type: "redo" }
   | { type: "go" }
   | { type: "act"; act: Act }
   | { type: "yes" }
@@ -31,7 +38,7 @@ export type Input =
   | { type: "fix_rig"; changes: { stroke: number; part: Part }[] }
   /** New lines on the character. Points are percentages of the character picture. */
   | { type: "draw_on"; strokes: (Stroke & { part: Part })[] }
-  | { type: "recolour"; c: number; strokes?: number[] }
+  | { type: "recolour"; c: number; strokes?: number[]; inside?: boolean }
   | { type: "erase"; strokes: number[] }
   | { type: "resize_hero"; size: number }
   | { type: "goal"; text: string }
@@ -56,7 +63,7 @@ export interface WorldEvent {
     | "character_born" | "object_drawn" | "character_poked" | "turned_back" | "thunder"
     | "proposal_offered" | "proposal_accepted" | "proposal_refused" | "proposal_undone"
     | "origin_replayed" | "started_over" | "human_spoke" | "human_went_quiet"
-    | "proposal_ignored" | "proposal_broke" | "proposal_retired" | "human_changed_character"
+    | "proposal_ignored" | "proposal_broke" | "proposal_retired" | "human_changed_character" | "human_changed_object"
     | "treasure_found" | "goal_reached";
   [detail: string]: unknown;
 }
@@ -84,6 +91,14 @@ export interface Prop {
   treasure?: boolean;
   /** The proposal that made it. */
   owner?: string;
+  /** Its entry in the list of drawn objects. */
+  from?: Drawn;
+}
+
+interface Drawn {
+  ss: Stroke[];
+  pan: number;
+  treasure?: boolean;
 }
 
 export interface Tip {
@@ -133,10 +148,19 @@ export class World {
   strokes: Stroke[] = [];
   /** The stroke being drawn now. */
   current: Stroke | null = null;
+  private style: { smooth?: boolean; mirror?: number } = {};
+  /** Earlier and undone versions of the drawing. */
+  private past: Stroke[][] = [];
+  private future: Stroke[][] = [];
+  /** Where the eraser was last, and whether it has hit anything since it came down. */
+  private rubber: { at: Point; hit: boolean } | null = null;
   /** The current stroke began on the character, or just after another that did. It holds still meanwhile. */
   private onHero = false;
   private posing = 0;
   private stuck = 0;
+  /** Other changes to the character that the agent has not heard about. */
+  private touchUps = { erased: 0, coloured: 0 };
+  private objectTouched: { what: "coloured" | "erased"; at: number } | null = null;
   /** Where the person tapped, for one step. */
   tapped: Point | null = null;
   /** Finished strokes that wait to become an object. */
@@ -150,6 +174,8 @@ export class World {
   private added: Stroke[] = [];
   private erased = new Set<number>();
   private colours: Record<number, number> = {};
+  /** Colours inside closed lines, by stroke number. */
+  private fills: Record<number, number> = {};
   private size = 1;
   /** Corrected parts by stroke number. */
   private rigFix: RigFix = {};
@@ -185,7 +211,7 @@ export class World {
   private seenThunder = false;
 
   /** Objects in the order they were drawn, for the origin replay. */
-  drawn: { ss: Stroke[]; pan: number; treasure?: boolean }[] = [];
+  drawn: Drawn[] = [];
   origin: { n: number; total: number; rate: number; half?: boolean } | null = null;
   private lastActive = 0;
   private quietTold = 0;
@@ -245,10 +271,13 @@ export class World {
     switch (i.type) {
       case "resize": return this.resize(i.W, i.H);
       case "theme": this.baseDark = i.dark; return;
-      case "down": return this.penDown(i.c, i.at);
-      case "move": return this.penMove(i.p);
-      case "up": return this.penUp();
-      case "undo": if (this.mode === "draw") this.strokes.pop(); return;
+      case "down": return this.penDown(i);
+      case "move": return this.penMove(i.p, i.w);
+      case "up": return this.penUp(i.taper);
+      case "fill": return this.fill(i.c, i.at);
+      case "rub": return this.rub(i.p, i.phase);
+      case "undo": return this.travel(this.past, this.future);
+      case "redo": return this.travel(this.future, this.past);
       case "go": return this.go();
       case "act":
         if (this.mode === "live") this.hero!.act = i.act;
@@ -275,7 +304,7 @@ export class World {
         return this.reshape();
       case "draw_on": return this.drawOn(i.strokes);
       case "recolour":
-        for (const { n } of this.figure()) if (!i.strokes || i.strokes.includes(n)) this.colours[n] = i.c;
+        for (const { n } of this.figure()) if (!i.strokes || i.strokes.includes(n)) (i.inside ? this.fills : this.colours)[n] = i.c;
         return this.reshape();
       case "erase": return this.erase(i.strokes);
       case "resize_hero":
@@ -320,8 +349,9 @@ export class World {
       // Several things are spread along the way ahead, so that finding them takes a walk.
       const x = first + h.face * n * Math.min(450, (LOOP * 0.8) / count);
       const ss = strokes.map((s) => ({ ...s, p: through(...s.p.map((q): Point => [x + (q[0] - 50) * k, 30 + q[1] * k])) }));
-      this.drawn.push({ ss, pan: this.pan, treasure });
-      this.addProp(ss).treasure = treasure;
+      const from: Drawn = { ss, pan: this.pan, treasure };
+      this.drawn.push(from);
+      Object.assign(this.addProp(ss), { treasure, from });
     }
     if (treasure && this.goal) this.goal.total += count;
   }
@@ -329,7 +359,7 @@ export class World {
   /** The character as it is now: the person's strokes and the agent's, with their numbers. */
   figure() {
     return [...this.strokes, ...this.added]
-      .map((s, i) => ({ s: { ...s, c: this.colours[i + 1] ?? s.c }, n: i + 1 }))
+      .map((s, i) => ({ s: { ...s, c: this.colours[i + 1] ?? s.c, ...(i + 1 in this.fills && { in: this.fills[i + 1] }) }, n: i + 1 }))
       .filter(({ n }) => !this.erased.has(n));
   }
 
@@ -362,7 +392,7 @@ export class World {
 
   private erase(numbers: number[]) {
     const left = this.figure().filter(({ n }) => !numbers.includes(n));
-    if (!left.length) return; // somebody has to stay
+    if (!left.some(({ s }) => !s.u)) return; // somebody has to stay
     for (const n of numbers) this.erased.add(n);
     this.reshape();
   }
@@ -400,25 +430,40 @@ export class World {
     for (const o of this.props) if (!o.vy) o.y = this.G;
   }
 
-  private penDown(c: number, at: Point) {
+  private penDown({ c, at, s, w, smooth, mirror }: Extract<Input, { type: "down" }>) {
     if (this.mode === "origin" || this.current) return;
     this.flushAt = null;
     if (this.idle) this.idle.gone = true;
-    this.current = { c, p: [at] };
+    this.current = { c, p: [at], ...(s && { s }), ...(w !== undefined && { w: [w] }) };
+    this.style = { smooth, mirror: this.mode === "draw" ? mirror : undefined };
     this.onHero = this.touches(at);
   }
 
-  private penMove(points: Point[]) {
+  private penMove(points: Point[], widths?: number[]) {
     const s = this.current;
-    if (s) for (const q of points) if (dist(q, s.p.at(-1)!) > 3) s.p.push(q);
+    if (!s) return;
+    points.forEach((q, i) => {
+      if (dist(q, s.p.at(-1)!) <= 3) return;
+      s.p.push(q);
+      s.w?.push(widths?.[i] ?? s.w.at(-1)!);
+    });
   }
 
-  private penUp() {
+  /** The line under the pen, with its mirror image. */
+  drawing() {
+    const s = this.current;
+    return !s ? [] : this.style.mirror === undefined ? [s] : mirrored(s, this.style.mirror);
+  }
+
+  private penUp(thin = false) {
     const s = this.current, h = this.hero;
     if (!s) return;
+    if (thin && s.w) s.w = taper(s.w);
+    if (this.style.smooth) s.p = smooth(s.p);
+    const done = this.drawing();
     this.current = null;
     if (this.mode === "draw") {
-      this.strokes.push(s);
+      this.redraw([...this.strokes, ...done]);
       if (this.strokes.length === 1) this.say("Go on", "Add legs, a face, whatever it needs.");
       return;
     }
@@ -438,6 +483,136 @@ export class World {
     }
     this.pending.push(s);
     this.flushAt = this.T + 0.85;
+  }
+
+  // ---- the other tools
+
+  /** A new version of the drawing, which undo can take back. */
+  private redraw(strokes: Stroke[]) {
+    this.past.push(this.strokes);
+    this.future = [];
+    this.strokes = strokes.some((s) => !s.u) ? strokes : [];
+  }
+  private travel(from: Stroke[][], to: Stroke[][]) {
+    if (this.mode !== "draw" || this.current || !from.length) return;
+    to.push(this.strokes);
+    this.strokes = from.pop()!;
+  }
+  get canUndo() {
+    return this.mode === "draw" && this.past.length > 0;
+  }
+  get canRedo() {
+    return this.mode === "draw" && this.future.length > 0;
+  }
+
+  private fill(c: number, at: Point) {
+    if (this.mode === "origin" || this.current) return;
+    this.flush();
+    const gap = () => this.say("The colour would run out", "Close the gap in the line, then try again.");
+    if (this.mode === "draw") {
+      const f = fillAt(this.strokes, at);
+      return f ? this.redraw(filled(this.strokes, f, c)) : gap();
+    }
+    if (this.touches(at)) {
+      const figure = this.figure(), f = fillAt(figure.map((e) => e.s), this.toBody(at));
+      if (f) {
+        if ("patch" in f) this.added.push({ c, u: true, p: f.patch });
+        else if ("again" in f) this.colours[figure[f.again].n] = c;
+        else this.fills[figure[f.inside].n] = c;
+        return this.touchUp("coloured");
+      }
+    }
+    for (const o of this.props.toReversed()) {
+      const f = fillAt(o.ss, [at[0] - o.x, at[1] - o.y]);
+      if (!f) continue;
+      if (o.from) {
+        const b = box(o.from.ss), patch = "patch" in f && { patch: f.patch.map((q): Point => [q[0] + b.cx, q[1] + b.b]) };
+        o.from.ss = filled(o.from.ss, patch || f, c);
+      }
+      o.ss = filled(o.ss, f, c);
+      this.objectTouched = { what: "coloured", at: this.T + 1.5 };
+      return;
+    }
+    gap();
+  }
+
+  private rub(points: Point[], phase: "start" | "move" | "tap") {
+    if (this.mode === "origin" || this.current || !points.length) return;
+    if (phase === "start") {
+      this.flush();
+      this.rubber = { at: points[0], hit: false };
+    }
+    const rubber = this.rubber;
+    if (!rubber || (phase === "tap" && rubber.hit)) return;
+    const path = [rubber.at, ...points], at = points.at(-1)!;
+    rubber.at = at;
+    const lines = (ss: Stroke[], points = (i: number) => ss[i].p) => ss.map((s, i) => ({ p: s.u ? [] : points(i), half: (PEN * (s.s ?? 1)) / 2 }));
+    /** A tap on colour. The smallest patch wins, because it lies on top. */
+    const colourAt = (ss: Stroke[], q: Point) => {
+      const size = (s: Stroke) => box([s]).w * box([s]).h;
+      return ss.map((s, i) => ({ s, i })).filter(({ s }) => (s.u || s.in !== undefined) && inside(q, s.p)).sort((a, b) => size(a.s) - size(b.s))[0];
+    };
+    const bare = ({ in: _, ...s }: Stroke): Stroke => s;
+
+    if (this.mode === "draw") {
+      let next: Stroke[] | null = null;
+      if (phase === "tap") {
+        const spot = colourAt(this.strokes, at);
+        if (spot) next = spot.s.u ? this.strokes.filter((s) => s !== spot.s) : this.strokes.map((s) => (s === spot.s ? bare(s) : s));
+      } else {
+        const hits = touched(lines(this.strokes), path, 8);
+        if (hits.length) next = this.strokes.filter((_, i) => !hits.includes(i));
+      }
+      if (!next) return;
+      // One sweep of the eraser is one step to undo.
+      if (rubber.hit) this.strokes = next.some((s) => !s.u) ? next : [];
+      else this.redraw(next);
+      rubber.hit = true;
+      return;
+    }
+
+    const h = this.hero;
+    if (h?.state === "live" && path.some((q) => this.touches(q))) {
+      this.posing = this.T + 1.2;
+      const own = h.ss.filter((s) => !s.hat), local = path.map((q): Point => {
+        const [x, y] = this.toBody(q);
+        return [x - h.B.cx, y - h.B.b];
+      });
+      if (phase === "tap") {
+        const spot = colourAt(own, local.at(-1)!);
+        if (spot) {
+          const n = own[spot.i].n!;
+          if (spot.s.u) this.erased.add(n);
+          else {
+            delete this.fills[n];
+            const mine = n <= this.strokes.length ? this.strokes : this.added, i = n <= this.strokes.length ? n - 1 : n - 1 - this.strokes.length;
+            mine[i] = bare(mine[i]);
+          }
+          rubber.hit = true;
+          return this.touchUp("coloured");
+        }
+      } else {
+        const hits = touched(lines(own, (i) => posed(h, i, this.T)), local, 8 / h.k).map((i) => own[i].n!);
+        if (hits.length && own.some((s) => !s.u && !hits.includes(s.n!))) {
+          for (const n of hits) this.erased.add(n);
+          rubber.hit = true;
+          return this.touchUp("erased", hits.length);
+        }
+      }
+    }
+    if (phase === "tap") return;
+    const gone = this.props.filter((o) => o !== this.egg?.prop && touched(lines(o.ss), path.map((q): Point => [q[0] - o.x, q[1] - o.y]), 8).length);
+    if (!gone.length) return;
+    this.props = this.props.filter((o) => !gone.includes(o));
+    this.drawn = this.drawn.filter((d) => !gone.some((o) => o.from === d));
+    rubber.hit = true;
+    this.objectTouched = { what: "erased", at: this.T + 1.5 };
+  }
+
+  private touchUp(what: "erased" | "coloured", count = 1) {
+    this.touchUps[what] += count;
+    this.posing = this.T + 1.2;
+    this.reshape();
   }
 
   // ---- drawing on the living character
@@ -461,16 +636,22 @@ export class World {
     return this.figure().some((f) => f.s.p.some((q) => dist(q, from) < reach));
   }
   private stick(s: Stroke) {
-    this.added.push({ c: s.c, p: s.p.map((q) => this.toBody(q)) });
+    this.added.push({ ...s, p: s.p.map((q) => this.toBody(q)) });
     this.posing = this.T + 1.2;
     this.stuck++;
     this.reshape();
   }
   private stepPose() {
-    if (!this.stuck || this.current || this.T < this.posing) return;
+    if (this.objectTouched && this.T > this.objectTouched.at) {
+      this.onEvent({ type: "human_changed_object", what: this.objectTouched.what });
+      this.objectTouched = null;
+    }
+    const { erased, coloured } = this.touchUps;
+    if (!(this.stuck + erased + coloured) || this.current || this.T < this.posing) return;
     this.say("Better", "It suits them.");
-    this.onEvent({ type: "human_changed_character", strokes: this.stuck });
+    this.onEvent({ type: "human_changed_character", strokes: this.stuck, ...(erased && { erased }), ...(coloured && { coloured }) });
     this.stuck = 0;
+    this.touchUps = { erased: 0, coloured: 0 };
   }
   private get still() {
     return (!!this.current && this.onHero) || this.T < this.posing;
@@ -482,8 +663,10 @@ export class World {
     if (!this.pending.length) return;
     const ss = this.pending;
     this.pending = [];
-    this.drawn.push({ ss, pan: this.pan });
+    const from: Drawn = { ss, pan: this.pan };
+    this.drawn.push(from);
     const o = this.addProp(ss);
+    o.from = from;
     this.say("Into the world it goes", "Draw more, tap your character, or watch how it all began.");
     this.onEvent({ type: "object_drawn", strokes: ss.length, width: Math.round(o.w), height: Math.round(o.h) });
   }
@@ -493,8 +676,8 @@ export class World {
     this.wake();
     this.announce("It's alive", "Now draw something in its way, then lift your pen.");
     const limbs = { leg: 0, arm: 0, hair: 0 };
-    for (const s of this.hero!.ss) for (const e of s.seg) if (!e.ref) limbs[e.kind]++;
-    this.onEvent({ type: "character_born", strokes: this.strokes.length, legs: limbs.leg, arms: limbs.arm, hair: limbs.hair });
+    for (const s of this.hero!.ss) if (!s.u) for (const e of s.seg) if (!e.ref) limbs[e.kind]++;
+    this.onEvent({ type: "character_born", strokes: this.strokes.filter((s) => !s.u).length, legs: limbs.leg, arms: limbs.arm, hair: limbs.hair });
   }
 
   private wake() {
@@ -513,6 +696,11 @@ export class World {
     this.nextOffer = 5;
     this.flushAt = null;
     this.strokes = [];
+    this.past = [];
+    this.future = [];
+    this.fills = {};
+    this.touchUps = { erased: 0, coloured: 0 };
+    this.rubber = this.objectTouched = null;
     this.rigFix = {};
     this.added = [];
     this.erased.clear();
@@ -906,7 +1094,7 @@ export class World {
     this.drawn.forEach((d, i) =>
       then((2600 + i * 1400) / 1000, () => {
         d.pan = this.pan;
-        this.addProp(d.ss).treasure = d.treasure;
+        Object.assign(this.addProp(d.ss), { treasure: d.treasure, from: d });
       }),
     );
     const start = 2600 + this.drawn.length * 1400;

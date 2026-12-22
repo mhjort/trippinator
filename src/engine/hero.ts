@@ -1,5 +1,5 @@
 import type { Point, Stroke } from "./geometry.ts";
-import { rig, type Rig, type RigFix } from "./rig.ts";
+import { type Limb, rig, type Rig, type RigFix } from "./rig.ts";
 
 export type Act = "walk" | "dance" | "panic";
 
@@ -56,4 +56,29 @@ export function potato(x: number, y: number): Stroke[] {
     l([x + 8, y + 18], [x + 9, y + 28], [x + 9, y + 40], [x + 15, y + 40]),
     l([x - 22, y], [x - 31, y + 6], [x - 36, y + 13]),
   ];
+}
+
+/** Angle of a limb. */
+function pose(e: Limb, h: Hero) {
+  const s = Math.sin(h.t + e.ph), m = h.air ? "air" : h.act;
+  if (e.kind === "leg") return m === "air" ? (e.ph ? -0.5 : 0.5) : m === "dance" ? s * 0.3 : s * (m === "panic" ? 0.75 : 0.45);
+  if (e.kind === "arm") {
+    if (m === "air") return -e.side * 0.9;
+    if (m === "dance") return -e.side * 0.6 + Math.sin(h.t * 2 + e.ph) * 0.5;
+    if (m === "panic") return -e.side * 0.9 + Math.sin(h.t * 2 + e.ph) * 0.6;
+    return s * 0.35;
+  }
+  return Math.sin(h.t * 1.3) * 0.14;
+}
+
+/** The points of stroke n where they are now, with the limbs in motion. */
+export function posed(h: Hero, n: number, T: number): Point[] {
+  const s = h.ss[n], live = h.state === "live";
+  if (!s.seg.length) return s.p;
+  return s.p.map((q, i): Point => {
+    const e = s.seg.find((e) => i <= e.to) || s.seg[0];
+    const r = live ? pose(e, h) : h.twitch * Math.sin(T * 40 + n);
+    const c = Math.cos(r), d = Math.sin(r), x = q[0] - e.x, y = q[1] - e.y;
+    return [e.x + x * c - y * d, e.y + x * d + y * c];
+  });
 }

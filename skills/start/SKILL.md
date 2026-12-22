@@ -23,7 +23,8 @@ Speed matters: something should happen within seconds. Call `say` first, and put
 | `object_drawn` | `look` with view `object`, which shows only the new thing. Decide what it is and call it that. Then `say`, and `act` if the character would react |
 | `human_spoke`, asking for something | **Make it happen, visibly, in this turn.** See below |
 | `human_spoke`, telling something | It is said inside the story. It is true, and it beats anything you said before. If they say "her", she is her from now on. Build on it, and use `update_world` to replace what changed |
-| `human_changed_character` | They drew on the character. `look` at it, and say what is new about it |
+| `human_changed_character` | They drew on the character, coloured it, or erased part of it. `look` at it, and say what is new about it |
+| `human_changed_object` | They coloured or erased something in the world. `look` with view `scene`. A short line, or nothing if it is a small thing |
 | `proposal_accepted` | React in the story and use it from now on. Then send for a new idea |
 | `proposal_refused`, `proposal_ignored`, `proposal_undone` | Say nothing. Remember their taste. Offer a waiting idea of another kind, or send for one |
 | `proposal_broke` | If they had asked for it, build it again. Otherwise ignore it |
@@ -53,7 +54,7 @@ While you play, helpers invent surprises. The human sees one as a pale ghost wit
 | They want | Use |
 |---|---|
 | Something on the character: eyes, mouth, hair, legs, clothes, a tail | `look` with view `character`, then `change_character` with `draw`. Place it by the picture: eyes go inside the head, not beside it. Pupils on white are black, not ink |
-| Another colour or size, or a part gone | `change_character`. `look` with view `rig` first if you need stroke numbers |
+| Another colour or size, or a part gone | `change_character`. To colour an area, such as a belly, use `recolour` with `inside`. `look` with view `rig` first if you need stroke numbers |
 | A goal, a hunt, a game | `change_world` with `goal`, and `act` with `drop`, `treasure` true and a `count` of 3 to 6. Make it look like what they said: gold is filled gold with an ink outline |
 | Night, day, rain, floating, a hat, a friend, an egg | `change_world` |
 | A thing in the world | `act` with `drop` |

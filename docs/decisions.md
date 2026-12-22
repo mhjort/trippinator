@@ -110,7 +110,18 @@ Known limits:
 
 ## 6. Live proposals
 
-**Check of milestone 3: not finished.** Two short live sessions on Sonnet 5.6 (under three minutes each) had six offers each, and the agent answered in 1.3 to 4 seconds while helpers were writing. The 10-minute sessions that the plan asks for are still to be judged.
+**Check of milestone 3: passed**, with a scripted person. Two 10-minute sessions on Sonnet 5.6, side by side:
+
+| | cat | robot |
+|---|---|---|
+| Proposals offered (needed: 4) | 17 | 15 |
+| Accepted / refused | 9 / 8 | 8 / 7 |
+| Page errors, broken ideas | 0 | 0 |
+| Things said to the agent, answered | 17 of 17 | 17 of 17 |
+| Delay of the agent's line, median / longest | 1.9 / 7.7 s | 1.8 / 4.8 s |
+| 99% of frames within | 16.8 ms | 16.8 ms |
+
+That refusals leave no trace is checked by a test that compares the world before and after. Whether the ideas are funny takes a person.
 
 **How it works.** The agent sends `trip:proposer` helpers to the background, each with a role. A helper looks at the scene, writes one idea as code, and hands it in with `submit_proposal`. The server rehearses it in a hidden copy of the world, built from the session's log. The helper gets back either the reason it failed, or a picture of the ghost and of the idea two seconds after the yes. Ideas that work wait until the agent calls `offer_proposal`, which rehearses again, because the world may have changed. Every idea that worked is kept in `.trip/<session>/proposals/`, refused ones too.
 
@@ -132,3 +143,21 @@ Other choices:
 - The page saves the code of every offered idea in the log, or a replay would be impossible.
 
 **Lines drawn on a living character stick to it.** It holds still while you draw. A line belongs to it if most of it lies on the character, or if it starts on one of its lines. Anything else falls to the ground as an object, as before.
+
+## 7. Drawing tools
+
+For people who can draw, without scaring those who cannot: pen, brush, fill, eraser, four widths, eight colours, smoothing, mirror, undo and redo.
+
+- **The brush** follows the pressure of a real pen. With a mouse it follows speed: slow is thick, fast is thin. The page turns either into widths in the log, so a replay needs no timing. Drawing them took a few lines, so there is no brush library.
+- **Fill is a paint bucket that understands lines.** Inside one closed line, the colour belongs to that line. Between several lines it becomes a patch, which moves with the limb it lies at but is never taken for a limb. Gaps up to 18 pixels are closed. Colours lie under all lines, as in a colouring book, so the order of work does not matter.
+- **Mirror joins halves.** Half a head drawn from the axis back to the axis becomes one closed shape, which the rig recognises. Anything drawn across the axis is whole already and is left alone.
+- Fill and eraser also work on the living character and on objects. The agent hears about it.
+- A stroke only gained optional properties, so old logs still play and the comparison with the prototype still holds.
+
+**Controls stay out of the way.** The tools are a strip at the left edge, open while a character is drawn and folded into one button when it comes alive. The bottom is one row: the person's words, which get most of the width and grow with the text, and one main button. The rest is under More. Everything fades while a line is drawn. Keys work with the tools folded: P, B, F, E for tools, 1 to 8 for colours, [ and ] for width, S, M, and T for the strip. During play the controls cover less than 6% of a 1000 x 700 page, and a test keeps it so.
+
+Known limits:
+
+- Drawing on a swinging limb uses the limb's resting place, so the line can land a little off.
+- A mouse has no pressure, and no real pen or tablet has been tried yet.
+- The rehearsal of a proposal shortens the waiting between moves, so changes made on a walking character may be missing from its hidden copy.

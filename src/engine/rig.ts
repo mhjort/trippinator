@@ -38,8 +38,11 @@ export interface Rig {
  */
 export function rig(source: Stroke[], fix: RigFix = {}): Rig {
   const B = box(source);
-  const ss: RigStroke[] = source.map((s) => ({ c: s.c, ...(s.f && { f: true }), p: s.p.map((q): Point => [q[0] - B.cx, q[1] - B.b]), seg: [] }));
-  const parts = ss.map((s, i) => {
+  const ss: RigStroke[] = source.map((s) => ({ ...s, p: s.p.map((q): Point => [q[0] - B.cx, q[1] - B.b]), seg: [] }));
+  // Patches of colour are no limbs. They move with the line they lie at.
+  const lines = ss.some((s) => !s.u) ? ss.filter((s) => !s.u) : ss, patches = ss.filter((s) => !lines.includes(s));
+  const parts = lines.map((s) => {
+    const i = ss.indexOf(s);
     const b = box([s]);
     return { s, b, fix: fix[i] as Part | undefined, area: b.w * b.h, closed: s.p.length > 5 && dist(s.p[0], s.p.at(-1)!) < length(s) * 0.18 };
   });
@@ -119,6 +122,18 @@ export function rig(source: Stroke[], fix: RigFix = {}): Rig {
       limbs.push(limb);
     }
     done.push(i);
+  }
+
+  for (const patch of patches) {
+    const votes = new Map<RigStroke, number[]>();
+    for (const q of patch.p.filter((_, i) => i % 4 === 0)) {
+      let best = lines[0], at = 0, d = 1e9;
+      for (const s of lines) s.p.forEach((r, i) => dist(q, r) < d && ([best, at, d] = [s, i, dist(q, r)]));
+      votes.set(best, [...(votes.get(best) ?? []), at]);
+    }
+    const [host, hits] = [...votes].reduce((a, b) => (b[1].length > a[1].length ? b : a));
+    const middle = hits.sort((a, b) => a - b)[hits.length >> 1], limb = host.seg.find((e) => middle <= e.to) ?? host.seg[0];
+    if (limb) patch.seg = [{ ...limb, to: 1e9, ref: limb.ref ?? limb }];
   }
 
   // Neighbouring legs swing in opposite phase, and arms oppose the legs.

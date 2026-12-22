@@ -5,6 +5,14 @@ export interface Stroke {
   p: Point[];
   /** Filled with its colour. */
   f?: boolean;
+  /** Width compared to the ordinary pen. */
+  s?: number;
+  /** Width at every point, on top of that: a brush. */
+  w?: number[];
+  /** Colour of the area inside a closed line. */
+  in?: number;
+  /** Not a line but a patch of colour under the lines, made by filling the space between them. */
+  u?: boolean;
 }
 export interface Box {
   x: number;

@@ -9,29 +9,64 @@ html, body { height: 100%; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 18px/1.35 "Patrick Hand", "Comic Sans MS", cursive; overflow: hidden; position: relative; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
 
-header { position: absolute; inset: 18px 20px auto; pointer-events: none; text-align: center; }
+canvas[data-tool=fill] { cursor: cell; }
+canvas[data-tool=eraser] { cursor: grab; }
+canvas[data-tool=eraser]:active { cursor: grabbing; }
+.axis { position: absolute; inset: 150px auto 76px 50%; border-left: 2.5px dashed var(--ink); opacity: .35; pointer-events: none; }
+
+header { position: absolute; inset: 18px clamp(12px, 11vw, 120px) auto; pointer-events: none; text-align: center; }
 h1 { font-size: clamp(32px, 6vw, 52px); line-height: 1.05; margin: 0; font-weight: 400; text-wrap: balance; }
 h1.agent { font-size: clamp(28px, 4.6vw, 42px); }
-p { margin: 6px auto 0; max-width: 46ch; font-size: 19px; }
+p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 6px auto 0; max-width: 46ch; font-size: 19px; }
 
-nav { position: absolute; inset: auto 12px 14px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-nav div { display: flex; gap: 8px; }
-form { flex: 0 1 200px; }
-input { font: inherit; width: 100%; min-height: 44px; padding: 4px 14px; border: 2.5px solid var(--ink); border-radius: 18px 14px 20px 13px; background: var(--button); color: var(--ink); }
-input::placeholder { color: inherit; opacity: .6; }
-input:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+/* One row at the bottom. The person's words get most of it. */
+nav { position: absolute; inset: auto 12px 14px; display: flex; gap: 8px; justify-content: center; align-items: flex-end; pointer-events: none; }
+nav > * { pointer-events: auto; }
+textarea { flex: 0 1 560px; font: inherit; line-height: 24px; field-sizing: content; min-height: 44px; max-height: 111px; padding: 7px 14px; resize: none; border: 2.5px solid var(--ink); border-radius: 18px 14px 20px 13px; background: var(--button); color: var(--ink); }
+textarea::placeholder { color: inherit; opacity: .6; }
+textarea:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+nav button { flex: none; white-space: nowrap; }
+.more { position: relative; flex: none; }
+.more [role=group] { position: absolute; right: 0; bottom: 52px; width: max-content; display: grid; gap: 6px; padding: 10px; background: var(--button); border: 2.5px solid var(--ink); border-radius: 18px 14px 20px 13px; }
+.more [role=group] button { text-align: left; border-color: transparent; }
+.more [role=group] button:hover { border-color: var(--ink); }
+hr { width: 100%; margin: 0; border: 0; border-top: 2px dashed var(--ink); opacity: .4; }
+
+/* The tools: a strip at the edge that folds into one button. */
+section { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); max-height: calc(100% - 24px); overflow-y: auto; scrollbar-width: none; display: grid; gap: 8px; justify-items: center; }
+section.open { padding: 8px; background: var(--button); border: 2.5px solid var(--ink); border-radius: 18px 14px 20px 13px; }
+section div { display: grid; grid-template-columns: repeat(2, 36px); gap: 4px; }
+section.open div { padding-top: 8px; border-top: 2px dashed color-mix(in srgb, var(--ink) 35%, transparent); }
+section button { width: 36px; min-height: 36px; padding: 0; display: grid; place-items: center; border-color: transparent; border-radius: 11px 13px 10px 14px; }
+section button:hover { border-color: var(--ink); }
+section svg { width: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+section i { border-radius: 50%; background: currentColor; }
+section .pen { width: 30px; min-height: 30px; margin: 3px; border-color: var(--ink); border-radius: 50%; }
+section:not(.open) button { width: 48px; min-height: 48px; border-color: var(--ink); }
+section:not(.open) div { grid-template-columns: 48px; }
+.held { position: relative; }
+section.open .held { width: 76px; min-height: 28px; }
+.held i { position: absolute; right: -2px; bottom: -2px; width: 17px; height: 17px; border: 2.5px solid var(--ink); }
+@media (pointer: coarse) {
+  section div { grid-template-columns: repeat(2, 44px); }
+  section button { width: 44px; min-height: 44px; }
+  section .pen { width: 38px; min-height: 38px; }
+}
+
+/* Nothing is in the way of a line that is being drawn. */
+section, nav, aside { transition: opacity .15s; }
+.busy section, .busy nav, .busy aside { opacity: .25; pointer-events: none; }
+.busy nav > * { pointer-events: none; }
 
 button { font: inherit; min-height: 44px; padding: 4px 16px; border: 2.5px solid var(--ink); border-radius: 14px 18px 13px 20px; background: var(--button); color: var(--ink); cursor: pointer; }
 button:hover { transform: translateY(-2px); }
 button:disabled { opacity: .45; transform: none; cursor: default; }
 button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 button[aria-pressed=true], .strong { background: var(--ink); color: var(--button); }
-.pen { width: 44px; padding: 0; border-radius: 50%; }
 .pen[aria-pressed=true] { outline: 3px solid var(--ink); outline-offset: 2px; }
 
 aside { position: absolute; width: max-content; max-width: min(250px, 80vw); transform: translate(-50%, -50%) rotate(-1.5deg); padding: 9px 12px 11px; background: var(--button); border: 2.5px dashed var(--ink); border-radius: 16px 20px 14px 22px; text-align: center; line-height: 1.2; }
 aside.settled { border-style: solid; }
-aside.busy { opacity: .35; pointer-events: none; }
 aside div { display: flex; gap: 8px; justify-content: center; margin-top: 7px; }
 
 @media (prefers-reduced-motion: reduce) { button { transform: none !important; } }
