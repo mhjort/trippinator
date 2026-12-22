@@ -1,0 +1,8 @@
+[
+  {
+    "name": "moves",
+    "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/monitor.cjs\" \"${CLAUDE_PROJECT_DIR}\"",
+    "description": "Human moves on the trippinator canvas",
+    "when": "on-skill-invoke:trip:start"
+  }
+]

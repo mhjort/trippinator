@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>trippinator: connection test</title>
+<style>
+  body { font: 18px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 10vh auto; padding: 0 1rem; color: #222; background: #fffdf7; }
+  button { font: inherit; font-size: 1.5rem; padding: .8rem 1.6rem; border: 3px solid #222; border-radius: 999px; background: #ffd84d; cursor: pointer; }
+  button.boing { animation: boing .4s; }
+  @keyframes boing { 30% { transform: scale(1.15, .8) } 60% { transform: scale(.9, 1.15) } }
+  li small { color: #666; }
+</style>
+<h1>Poke it</h1>
+<p>Transport: <b id="transport">connecting…</b> <span id="stats"></span></p>
+<button id="poke">poke</button>
+<ol id="log"></ol>
+<script>
+  const query = location.search
+  const $ = (id) => document.getElementById(id)
+  const delays = []
+  $('poke').onclick = () => {
+    $('poke').classList.remove('boing'); void $('poke').offsetWidth; $('poke').classList.add('boing')
+    fetch('/move' + query, { method: 'POST' })
+  }
+  new EventSource('/events' + query).onmessage = ({ data }) => {
+    const event = JSON.parse(data)
+    if (event.transport) $('transport').textContent = event.transport
+    if (event.type === 'move') {
+      const item = document.createElement('li')
+      item.id = 'move-' + event.id
+      item.textContent = '…'
+      $('log').append(item)
+    }
+    if (event.type === 'say') {
+      const item = $('move-' + event.id)
+      if (!item) return
+      const time = document.createElement('small')
+      time.textContent = ` ${(event.delayMs / 1000).toFixed(1)} s`
+      item.replaceChildren(event.line, time)
+      delays.push(event.delayMs)
+      const sorted = [...delays].sort((a, b) => a - b)
+      $('stats').textContent = `· ${delays.length} answers, middle delay ${(sorted[sorted.length >> 1] / 1000).toFixed(1)} s`
+    }
+  }
+</script>
+</html>

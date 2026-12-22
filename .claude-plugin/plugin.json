@@ -1,0 +1,13 @@
+{
+  "name": "trip",
+  "version": "0.0.1",
+  "description": "Hallucinate responsibly. Play with an agent instead of assigning it work.",
+  "author": { "name": "Markus Hjort" },
+  "mcpServers": {
+    "canvas": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/main.cjs"]
+    }
+  },
+  "channels": [{ "server": "canvas", "displayName": "trippinator canvas" }]
+}
