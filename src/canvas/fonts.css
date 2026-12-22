@@ -1,0 +1,9 @@
+/* One font per art style. See engine/styles.ts. */
+@font-face { font-family: "Special Elite"; font-weight: 400; src: url("@fontsource/special-elite/files/special-elite-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Caveat"; font-weight: 400; src: url("@fontsource/caveat/files/caveat-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Caesar Dressing"; font-weight: 400; src: url("@fontsource/caesar-dressing/files/caesar-dressing-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Cabin Sketch"; font-weight: 400; src: url("@fontsource/cabin-sketch/files/cabin-sketch-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Architects Daughter"; font-weight: 400; src: url("@fontsource/architects-daughter/files/architects-daughter-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Bangers"; font-weight: 400; src: url("@fontsource/bangers/files/bangers-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Londrina Solid"; font-weight: 400; src: url("@fontsource/londrina-solid/files/londrina-solid-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Tilt Neon"; font-weight: 400; src: url("@fontsource/tilt-neon/files/tilt-neon-latin-400-normal.woff2") format("woff2"); }

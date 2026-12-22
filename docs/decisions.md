@@ -164,7 +164,7 @@ Known limits:
 
 ## 8. Storybook
 
-**Check: two live books on Sonnet 5.6**, five pages each, with a scripted person. All pages were asked for in words or turned by hand, all showed the right place at a glance, and the lines after leafing back knew what had happened since. No page errors. Whether the agent turns the page unasked is still being checked.
+**Check: two live books on Sonnet 5.6**, five pages each, with a scripted person. All pages were asked for in words or turned by hand, all showed the right place at a glance, and the lines after leafing back knew what had happened since. No page errors. The agent also turns pages unasked: five times in a four-minute session where nobody asked.
 
 **One kind of trip, not two.** The person does not choose between a road and a book. Page one is the road. After it, `turn_page` opens places that the agent draws: colours from a list of twelve moods, a backdrop of up to 40 strokes that draws itself, and where the character stands, how large, or whether it is there at all. These pages do not scroll, and have no storms.
 
@@ -178,7 +178,6 @@ Known limits:
 Known limits:
 
 - "Watch its origin" replays only the open page.
-- The saved book uses the handwriting font only if the computer has it.
 
 ## 9. The character plays by itself
 
@@ -187,3 +186,52 @@ Decided by the author: this is a storyteller on autoplay. There is nothing to st
 - The buttons Walk, Dance and Panic are gone, and so is Stand. "Dance!" in the talk box does it. A tap still pokes the character, which is a joke and not a control.
 - The turning of pages stays: it chooses what to look at, not what the character does.
 - Milestone 4 in the plan was a playable level, built in stages. It is now a problem on the page that the person solves by drawing and talking.
+
+## 10. Problems (milestone 4)
+
+The agent puts something in the way (`set_problem`). The character walks up to it, tries, and fails, by itself and for as long as it takes. What the person draws or says is the answer, and the agent decides what it is and does (`try_answer`).
+
+- **The engine plays, the agent decides.** Six uses (give, throw, climb, ride, wear, talk) and eight outcomes (falls, flees, shrinks, opens, sleeps, joins, eats, nothing) are ready-made animations, so the character moves at once and any drawing works with any use. Tests run all 48 pairs, on the road and on a page.
+- **Never stuck.** Every step has a time limit. A thing behind the problem comes hopping to the character. Rubbing the problem out is an answer too.
+- **Nothing is lost.** `works: false` is half an answer: the problem stays, a little later the character tries again.
+- A solved problem is a move for the agent, which then turns the page.
+
+## 11. Wishes as balloons
+
+What the person types hangs on the page as a speech balloon, at once, before the agent has read it.
+
+- **Where.** The page guesses a place from the words (a hat: the head; rain: the sky). The agent corrects it with `say` and a `promise`: head, body, feet, sky, ahead, behind, ground or a certain thing.
+- **States.** Heard; promised, with a scribbling pencil; there, when it bursts at the place of the thing. Talk that asks for nothing fades when the agent answers.
+- **A promise is kept.** The agent is reminded after one and two minutes. After that the balloon goes away.
+
+## 12. Art styles
+
+Nine styles: scribble, ink, watercolour, linocut, chalk, blueprint, comic, papercut, neon. Each has its own line, fill, colours, paper and font. The agent picks one from the first drawing and changes it when the story changes its tone.
+
+- **A style changes how things are drawn, never what was drawn.** It is applied in the renderer, so the log, old trips and the agents' ideas work unchanged. The agent's own look at the character is always in the plain style.
+- **It belongs to the page.** The book keeps all of them. A new page takes over the style of the one before.
+- A change sweeps over the page from left to right. With reduced motion it is immediate.
+- All nine run at 60 frames a second on the author's machine, on the road and on a page.
+- The fonts are inside the page, which adds about 0.4 MB. All are free to share: [licences](../THIRD_PARTY_LICENSES.txt).
+
+## 13. Physics, when the character is a ball
+
+A round character without legs rolls (`src/engine/physics.ts`). The agent can also switch physics on for anybody, on one page or for a while, and off again.
+
+- **Still nobody steers.** The ball has a small will of its own along the ground, and gravity does the rest. Lines that the person draws hang in the air as solid ramps, so drawing is the way to play.
+- **A ramp needs no judge.** When the ball gets to the other side of a problem, over whatever was drawn, it is solved, and the agent only hears about it. Everything else (a fish, words) goes through `try_answer` as for the others.
+- It cannot jump over a problem by itself: its hops are always lower than the thing.
+- **Never stuck.** After two seconds without getting anywhere it tries the other way, then it hops through the line that holds it.
+- What the agent drops is loose and gets knocked along. Things do not collide with each other.
+- **No library.** One circle against lines is little code, and it has to give the same result in every replay. Old logs do not switch it on, so they replay as before.
+
+## 14. Doors and zooms
+
+The page turn is one of four ways to a new page (`way` in `turn_page`, `src/engine/gate.ts`).
+
+- **Door.** The character walks into a thing that somebody drew, and the page opens inside it. The same door stands on the other side. If the road is long, the door comes to meet it, so it never takes more than about seven seconds.
+- **Zoom in.** The person circles something with the magnifying glass, a tool that is there once the character lives. What was circled stays marked while the agent looks at it, and then turns out to hold a place.
+- **Zoom out.** The old page was a small detail of the new one. This is the agent's own surprise.
+- **One picture for all three.** The inner page is seen in a spot of the outer one, and the view dives into it. Leafing back runs it the other way round.
+- The magnifying glass is a tool of its own, and not a circle drawn with the pen: a drawn circle is a thing, and nobody should have to guess.
+- With reduced motion the page simply changes.

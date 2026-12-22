@@ -7,6 +7,12 @@ const o = (x: number, y: number, a: number, b = a) => through(...oval(x, y, a, b
 const l = (...p: Point[]) => through(...sharp(p));
 
 export const cast: Record<string, { sketch: Sketch; seen: string; object: Sketch; talk: string }> = {
+  ball: {
+    seen: "a red ball with two eyes and a smile",
+    sketch: [["Red", o(400, 260, 70)], ["Ink", o(375, 245, 7)], ["Ink", o(420, 245, 7)], ["Ink", through([375, 285], [400, 300], [425, 285])]],
+    object: [["Ink", through([620, 420], [760, 480], [860, 420])]],
+    talk: "it has never been on holiday",
+  },
   faceless: {
     seen: "a stick figure with a blue head and no face at all",
     sketch: [["Blue", o(450, 190, 55, 50)], ["Ink", l([450, 240], [452, 370])], ["Ink", l([448, 280], [380, 330])], ["Ink", l([454, 282], [520, 325])], ["Ink", l([452, 370], [405, 470])], ["Ink", l([452, 370], [500, 472])]],

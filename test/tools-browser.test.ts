@@ -92,7 +92,7 @@ test("draw a character with the tools, and bring it to life", { timeout: 60_000 
     await page.keyboard.press("Enter");
     assert.equal(await talk.inputValue(), "");
     assert.equal(await held(), "brush");
-    assert((await page.locator("header p").textContent())!.includes(words));
+    assert.deepEqual(await page.evaluate(() => (window as any).trip.session.world.wishes.map((q: any) => q.text)), [words], "their words hang on the page as a balloon");
     await press("More");
     await shot("tools-6-more");
     const fits = () => page.evaluate(() => [...document.querySelectorAll("button, textarea")].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && (!e.closest("nav") || e.scrollWidth <= e.clientWidth + 1); }));

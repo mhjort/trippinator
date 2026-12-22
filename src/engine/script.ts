@@ -3,7 +3,8 @@
 import type { Point, Stroke } from "./geometry.ts";
 import type { Act } from "./hero.ts";
 import type { Idea } from "./ideas.ts";
-import { COLOUR_NAMES, COLOURS, drawStroke, palette, type Pen } from "./render.ts";
+import { COLOUR_NAMES, drawStroke, penColour, type Pen } from "./render.ts";
+import { fontOf } from "./styles.ts";
 import { EMOTES, type Emote, type World } from "./world.ts";
 
 export interface Proposal {
@@ -187,9 +188,9 @@ export class ScriptIdea implements Idea {
       if (d.behind !== behind) return;
       g.globalAlpha = base * d.alpha;
       if (d.kind === "line") return drawStroke(g, w, d.stroke, d.stroke.p, d.width, 400 + i);
-      g.font = `${d.size}px "Patrick Hand", cursive`;
+      g.font = fontOf(w.style, d.size);
       g.textAlign = "center";
-      g.fillStyle = d.c ? COLOURS[d.c] : palette(w).ink;
+      g.fillStyle = penColour(w, d.c);
       g.fillText(d.text, d.at[0], d.at[1]);
     });
     g.globalAlpha = base;

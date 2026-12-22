@@ -33,7 +33,7 @@ function record(world: World): Tape {
 
 /** What shapes the world. Talk, answers and other proposals do not matter for a rehearsal. */
 const SHAPING: Input["type"][] = [
-  "resize", "theme", "down", "move", "up", "undo", "redo", "fill", "rub", "go", "act", "name", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "leaf", "page",
+  "resize", "theme", "down", "move", "up", "undo", "redo", "fill", "rub", "go", "act", "name", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "leaf", "page", "problem", "style", "physics",
 ];
 
 /** The world as the log describes it, without the waiting in between. */
@@ -49,7 +49,8 @@ function copyOf(entries: Entry[], sandbox: Sandbox) {
     if (i < again && !sizeOrLight) return;
     for (let n = Math.min(20, e.tick - last); n > 0; n--) world.step(1 / 60);
     last = e.tick;
-    world.apply(e.input);
+    // Nobody walks to a door in a rehearsal.
+    world.apply(e.input.type === "page" ? { ...e.input, way: undefined } : e.input);
   });
   if (world.mode !== "live") throw new Error("there is no living character yet");
   return world;

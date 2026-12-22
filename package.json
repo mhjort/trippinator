@@ -1,6 +1,7 @@
 {
   "name": "trippinator",
   "version": "0.0.1",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,9 +11,18 @@
     "smoke": "node scripts/smoke.mjs",
     "test": "npm run -s smoke && node --test test/*.test.ts",
     "dev": "vite",
-    "replay": "node scripts/replay.ts"
+    "replay": "node scripts/replay.ts",
+    "licences": "node scripts/licences.mjs"
   },
   "dependencies": {
+    "@fontsource/architects-daughter": "^5.3.1",
+    "@fontsource/bangers": "^5.3.1",
+    "@fontsource/cabin-sketch": "^5.3.1",
+    "@fontsource/caesar-dressing": "^5.3.1",
+    "@fontsource/caveat": "^5.3.1",
+    "@fontsource/londrina-solid": "^5.3.1",
+    "@fontsource/special-elite": "^5.3.1",
+    "@fontsource/tilt-neon": "^5.3.1",
     "@jitl/quickjs-singlefile-mjs-release-sync": "^0.32.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "quickjs-emscripten-core": "^0.32.0",

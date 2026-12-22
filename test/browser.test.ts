@@ -88,6 +88,30 @@ test("draw, come alive, hear the agent, lose the connection, and replay it all",
     await page.keyboard.press("Enter");
     assert.match(await call("wait_for_move"), /kind=human_spoke text="He \\"hates/);
 
+    // A problem that the drawn thing solves, in another art style with its own lettering.
+    await call("act", { style: "ink" });
+    await call("set_problem", { problem: "The guard wants a password", line: "A guard. He has all day.", tries: ["It said please.", "It said it louder."], strokes: [{ colour: "red", filled: true, points: [[20, 100], [20, 20], [80, 20], [80, 100], [20, 100]] }] });
+    await title("A guard");
+    assert.match(await page.locator("header").evaluate((e) => getComputedStyle(e).fontFamily), /Special Elite/);
+    assert(await page.evaluate(() => document.fonts.check('20px "Special Elite"')), "the font comes with the page");
+    await call("try_answer", { use: "throw", outcome: "falls", line: "A small red mountain.", after: "He was never good with mountains." });
+    await page.waitForFunction(() => (window as any).trip.session.world.problem.solved, undefined, { timeout: 15_000 });
+    await shot("problem-solved");
+    assert.match(await call("wait_for_move"), /kind=problem_solved .*how="throw"/);
+    await call("act", { style: "scribble" });
+
+    // A wish: heard, promised at a place, and fulfilled.
+    await page.waitForTimeout(700);
+    await shot("wish-1-heard");
+    await call("say", { line: "He has always wanted one.", promise: { wish: 1, what: "a small red hat", where: "head" } });
+    await page.waitForTimeout(1300);
+    await shot("wish-2-promised");
+    await call("change_world", { switch_on: ["hat"], wish: 1 });
+    await page.waitForTimeout(120);
+    await shot("wish-3-there");
+    await page.waitForTimeout(700);
+    assert.equal(await page.evaluate(() => (window as any).trip.session.world.wishes.length), 0);
+
     // At night the page's own text must turn light too, or nobody can read it.
     const ink = () => page.locator("h1").evaluate((e) => Number(getComputedStyle(e).color.match(/\d+/)![0]));
     assert(await ink() < 100);

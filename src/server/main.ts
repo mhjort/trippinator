@@ -13,6 +13,10 @@ import { COLOUR_NAMES } from "../engine/render.ts";
 import { EMOTES, type Input, type WorldEvent } from "../engine/world.ts";
 import { curve } from "../engine/geometry.ts";
 import { type Mood, MOODS } from "../engine/pages.ts";
+import { OUTCOMES, USES } from "../engine/problem.ts";
+import { STYLE_NOTES, STYLES } from "../engine/styles.ts";
+import { WAYS } from "../engine/gate.ts";
+import { PLACES } from "../engine/wishes.ts";
 import type { Proposal, Sandbox } from "../engine/script.ts";
 import type { Entry as LogEntry } from "../engine/session.ts";
 import { createSandbox } from "../sandbox/index.ts";
@@ -64,7 +68,7 @@ const proposals = new Proposals(join(sessionDir, "proposals"));
 let sandbox: Promise<Sandbox> | null = null;
 
 /** World events that are worth the agent's attention. Strokes and thunder are not. */
-const MOVES: WorldEvent["type"][] = ["character_born", "object_drawn", "proposal_accepted", "proposal_refused", "proposal_undone", "human_spoke", "human_went_quiet", "started_over", "treasure_found", "goal_reached", "proposal_ignored", "proposal_broke", "human_changed_character", "human_changed_object", "human_turned_page"];
+const MOVES: WorldEvent["type"][] = ["character_born", "object_drawn", "proposal_accepted", "proposal_refused", "proposal_undone", "human_spoke", "human_went_quiet", "started_over", "treasure_found", "goal_reached", "proposal_ignored", "proposal_broke", "human_changed_character", "human_changed_object", "human_turned_page", "problem_solved", "wish_waiting", "human_looked_closer"];
 
 async function passOn({ type, id: proposal, ...detail }: WorldEvent) {
   proposals.heard({ type, id: proposal, ...detail });
@@ -213,7 +217,7 @@ mcp.registerTool(
     _meta,
     description:
       "See the canvas. character: the person's own drawing, large. object: the newest object. " +
-      "scene: everything as it is now. rig: the character with numbered strokes, coloured by the part each is taken for.",
+      "scene: everything as it is now. rig: the character with numbered strokes, coloured by the part each is taken for. closer: what the human holds the magnifying glass over.",
     inputSchema: z.strictObject({ view: z.enum(VIEWS) }),
   },
   async ({ view }) => {
@@ -232,17 +236,35 @@ mcp.registerTool(
   },
 );
 
+const style = z.enum(STYLES).optional().describe(`Art style and lettering of the page. ${STYLES.map((s) => `${s}: ${STYLE_NOTES[s]}`).join(". ")}.`);
+const physics = z.boolean().optional().describe(
+  "true: the character is a ball here. Gravity moves it, it rolls and bounces, and the lines the human draws hang in the air as solid ramps. " +
+  "A round character starts like this. false: it walks.",
+);
+const wish = z.number().int().optional().describe("The number of the wish that this fulfils. Its balloon pops.");
+const fulfil = (id?: number): Input[] => (id === undefined ? [] : [{ type: "wish_done", id }]);
+
 mcp.registerTool(
   "say",
   {
     _meta,
     description: "Show your line on the canvas. Under 15 words. Give move_id when it answers a move.",
-    inputSchema: z.strictObject({ line: z.string().max(160).regex(/\p{L}/u, "A line needs words. If you have nothing to say, do not call this."), move_id: z.number().int().optional() }),
+    inputSchema: z.strictObject({ line: z.string().max(160).regex(/\p{L}/u, "A line needs words. If you have nothing to say, do not call this."), move_id: z.number().int().optional(),
+      promise: z
+        .strictObject({
+          wish: z.number().int().describe("The number that came with their words."),
+          what: z.string().min(1).max(40).describe('What they get, in a few words: "a hat", "a snail that follows".'),
+          where: z.enum(PLACES).describe("Where it will be: on the character (head, body, feet), in the sky, ahead of it, behind it, under the ground, or at a thing."),
+          thing: z.number().int().optional().describe("With where thing: its number."),
+        })
+        .optional()
+        .describe("When they asked for something that you will do now: a balloon with a scribbling pencil shows it at that place, until the tool that makes it is called with the same wish."),
+    }),
   },
-  async ({ move_id, line }) => {
+  async ({ move_id, line, promise }) => {
     const start = move_id === undefined ? undefined : sentAt.get(move_id);
     if (move_id !== undefined && start === undefined) return { ...text(`No move with id ${move_id}.`), isError: true };
-    doOnPage({ type: "say", line });
+    doOnPage({ type: "say", line, ...(promise && { wish: { id: promise.wish, what: promise.what, where: promise.where, thing: promise.thing } }) });
     record({ kind: "say", author: "agent", id: move_id, line, ...(start && { delayMs: Date.now() - start }) });
     return text("shown");
   },
@@ -254,8 +276,11 @@ mcp.registerTool(
     _meta,
     description:
       "Make a small instant change. Any combination of: name the character, move it, show a feeling above its head, " +
-      "or drop something you draw into the world.",
+      "set the art style, or drop something you draw into the world.",
     inputSchema: z.strictObject({
+      wish,
+      style,
+      physics,
       name: z.string().max(24).optional(),
       move: z.enum(["walk", "stand", "dance", "panic", "jump", "turn"]).optional(),
       emote: z.enum(EMOTES).optional(),
@@ -273,8 +298,9 @@ mcp.registerTool(
         .optional(),
     }),
   },
-  async ({ name, move, emote, drop }) => {
-    const inputs: Input[] = [];
+  async ({ name, move, emote, drop, wish, style, physics }) => {
+    const inputs: Input[] = style ? [{ type: "style", style }] : [];
+    if (physics !== undefined) inputs.push({ type: "physics", on: physics });
     if (name !== undefined) inputs.push({ type: "name", name });
     if (move) inputs.push({ type: "move_hero", move });
     if (emote) inputs.push({ type: "emote", emote });
@@ -283,7 +309,7 @@ mcp.registerTool(
       inputs.push({ type: "drop", strokes, size: drop.size, where: drop.where, count: drop.count, treasure: drop.treasure });
     }
     if (!inputs.length) return { ...text("Nothing to do."), isError: true };
-    doOnPage(...inputs);
+    doOnPage(...inputs, ...fulfil(wish));
     return text("done");
   },
 );
@@ -313,16 +339,17 @@ mcp.registerTool(
       recolour: z.strictObject({ colour: Colour, inside: z.boolean().default(false).describe("Colour the area inside closed lines instead of the lines. Give the stroke numbers."), strokes: z.array(z.number().int()).optional().describe("Numbers from look rig. Leave out for everything.") }).optional(),
       erase: z.array(z.number().int()).optional().describe("Numbers from look rig."),
       size: z.number().min(0.3).max(2).optional().describe("1 is as drawn."),
+      wish,
     }),
   },
-  async ({ draw, recolour, erase, size }) => {
+  async ({ draw, recolour, erase, size, wish }) => {
     const inputs: Input[] = [];
     if (erase) inputs.push({ type: "erase", strokes: erase });
     if (recolour) inputs.push({ type: "recolour", c: Colour.options.indexOf(recolour.colour), strokes: recolour.strokes, inside: recolour.inside });
     if (draw) inputs.push({ type: "draw_on", strokes: draw.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, part: s.part, p: pointsOf(s) })) });
     if (size) inputs.push({ type: "resize_hero", size });
     if (!inputs.length) return { ...text("Nothing to do."), isError: true };
-    doOnPage(...inputs);
+    doOnPage(...inputs, ...fulfil(wish));
     return text("done");
   },
 );
@@ -360,14 +387,80 @@ mcp.registerTool(
         .prefault({}),
       bring: z.array(z.string()).default([]).describe("What is switched on and comes along, such as p6 or hat."),
       here: z.boolean().default(false),
+      way: z.enum(WAYS).default("turn").describe(
+        "How the story gets there. turn: the page is turned. door: the character goes into a thing (a door, a hole, a mouth), and the page opens inside it. " +
+        "zoom_in: the view dives into a detail, which turns out to be this place. zoom_out: the old page becomes a small detail of this one.",
+      ),
+      thing: z.number().int().optional().describe("With door: the number of the thing to go into. With zoom_in: the thing to dive into. Left out, zoom_in takes what the magnifying glass is held over, or else the character."),
+      spot: z.strictObject({ at: z.tuple([z.number().min(5).max(95), z.number().min(8).max(54)]), size: z.number().min(6).max(30).default(12) }).optional()
+        .describe("With zoom_out: where in your backdrop the old page was, and how wide it is there. Draw what it was: a snow globe, a stamp, an eye."),
+      style: style.describe("Another art style from here on, when the story has changed its tone. See act for the list. Left out, it stays as it is."),
+      physics,
+      wish,
     }),
   },
-  async ({ text: words, move_id, mood, backdrop, sun, character, bring, here }) => {
+  async ({ text: words, move_id, mood, backdrop, sun, character, bring, here, wish, style, physics, way, thing, spot }) => {
+    if (way === "door" && !here && thing === undefined) return text("Not turned: a door needs the number of a thing. look shows them. Drop a door with act first if there is none.");
     const start = move_id === undefined ? undefined : sentAt.get(move_id);
     const strokes = backdrop.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, s: s.width, p: pointsOf(s) }));
-    doOnPage({ type: "page", text: words, scene: { mood, sun, backdrop: strokes, hero: character }, bring, here });
+    doOnPage({ type: "page", text: words, scene: { mood, sun, backdrop: strokes, hero: character }, bring, here, style, physics, ...(way !== "turn" && !here && { way, thing, spot }) }, ...fulfil(wish));
     record({ kind: "say", author: "agent", id: move_id, line: words, page: true, ...(start && { delayMs: Date.now() - start }) });
-    return text(here ? "drawn" : "turned");
+    return text(here ? "drawn" : way === "door" ? "it is on its way to the door" : "turned");
+  },
+);
+
+/** A line that belongs to another tool. It is logged like any other. */
+function said(words: string, move_id?: number) {
+  const start = move_id === undefined ? undefined : sentAt.get(move_id);
+  record({ kind: "say", author: "agent", id: move_id, line: words, ...(start && { delayMs: Date.now() - start }) });
+}
+
+mcp.registerTool(
+  "set_problem",
+  {
+    _meta,
+    description:
+      "Put something in the character's way that belongs to this page. The character walks up to it, tries, and fails by itself, again and again, " +
+      "until the human draws or says something and you call try_answer.",
+    inputSchema: z.strictObject({
+      problem: z.string().min(3).max(60).describe('What stands in the way, as a small fact: "The guard wants a password".'),
+      line: line.describe("What you say when it appears, under 15 words. A fact, not a question or a task. It is shown like say."),
+      strokes: z
+        .array(z.strictObject({ colour: Colour.default("ink"), filled, round, points: z.array(z.tuple([z.number().min(0).max(100), z.number().min(0).max(100)])).min(2).max(40) }))
+        .min(1).max(14).describe("The thing or creature, as in act drop: x 0 to 100, y 0 at the top to 100 at the ground. Use the whole square. Creatures need eyes."),
+      size: z.number().min(80).max(320).default(210).describe("In pixels. The character is about 250 tall on a full-size page."),
+      tries: z.array(z.string().max(60)).min(2).max(4).describe('What you say when an attempt fails, one per attempt: "It knocked. The door knocked back."'),
+      move_id: z.number().int().optional(),
+    }),
+  },
+  async ({ problem, line: words, strokes, size, tries, move_id }) => {
+    doOnPage({ type: "problem", text: problem, line: words, strokes: strokes.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, p: pointsOf(s) })), size, tries });
+    said(words, move_id);
+    return text("it is there");
+  },
+);
+
+mcp.registerTool(
+  "try_answer",
+  {
+    _meta,
+    description:
+      "The human drew or said something while there is a problem. Decide what it is and what it does. The character fetches it and uses it at once. " +
+      "You hear problem_solved when it is past the problem.",
+    inputSchema: z.strictObject({
+      thing: z.number().int().optional().describe("The number from the move or from look. Leave out for the last thing the human drew."),
+      use: z.enum(USES).describe("give: hands it over. throw. climb: a ladder, bridge or ramp, to get over it. ride: sits on it and goes. wear: a disguise, a hat. talk: words only, no thing."),
+      outcome: z.enum(OUTCOMES).describe("What happens to the problem. falls over, flees, shrinks, opens (a door), sleeps, joins: it becomes a friend and follows, eats the thing, or nothing: it stays as it is."),
+      works: z.boolean().default(true).describe("false: only half an answer. The problem stays, and the human tries again. At most once per problem."),
+      line: line.describe("Said now, while the character fetches it. Says what the thing is."),
+      after: line.describe("Said when it has happened. The surprising consequence."),
+      move_id: z.number().int().optional(),
+    }),
+  },
+  async ({ move_id, ...answer }) => {
+    doOnPage({ type: "answer", ...answer });
+    said(answer.line, move_id);
+    return text("the character is on it");
   },
 );
 
@@ -380,18 +473,19 @@ mcp.registerTool(
       "float (low gravity), hat, mate (a small friend), egg (the sun lays one, a bird hatches).",
     inputSchema: z.strictObject({
       goal: z.string().max(40).optional().describe('A few words, such as "Find the gold". Empty removes it. Then drop treasure, or there is nothing to find.'),
+      wish,
       switch_on: z.array(Switch).default([]),
       switch_off: z.array(z.string()).default([]).describe("Any of the same, or the id of a proposal that is on, such as p2."),
     }),
   },
-  async ({ goal, switch_on, switch_off }) => {
+  async ({ goal, switch_on, switch_off, wish }) => {
     const inputs: Input[] = [
       ...(goal === undefined ? [] : [{ type: "goal" as const, text: goal }]),
       ...switch_off.map((id) => ({ type: "switch" as const, id, on: false })),
       ...switch_on.map((id) => ({ type: "switch" as const, id, on: true })),
     ];
     if (!inputs.length) return { ...text("Nothing to do."), isError: true };
-    doOnPage(...inputs);
+    doOnPage(...inputs, ...fulfil(wish));
     return text("done");
   },
 );
@@ -473,9 +567,10 @@ mcp.registerTool(
       id: z.string(),
       pitch: z.string().min(5).max(60).optional().describe("Better words for it, if you have them."),
       asked: z.boolean().default(false).describe("Only when the human asked for exactly this."),
+      wish,
     }),
   },
-  async ({ id, pitch, asked }) => {
+  async ({ id, pitch, asked, wish }) => {
     const p = proposals.get(id);
     if (p?.status !== "waiting") return { ...text(`${id} is not waiting.\n${proposals}`), isError: true };
     // The world may have changed since it was written.
@@ -485,7 +580,7 @@ mcp.registerTool(
       return { ...text(`${id} no longer works (${problem}). Dropped.`), isError: true };
     }
     if (pitch) p.pitch = pitch;
-    doOnPage({ type: "offer", proposal: { id, pitch: p.pitch, anchor: p.anchor, code: p.code }, asked });
+    doOnPage({ type: "offer", proposal: { id, pitch: p.pitch, anchor: p.anchor, code: p.code }, asked }, ...fulfil(wish));
     proposals.mark(p, asked ? "accepted" : "offered");
     return text(`${asked ? "switched on" : "offered"}; ${proposals.waiting().length} more waiting`);
   },

@@ -2,21 +2,45 @@
 
 *Hallucinate responsibly.* A Claude Code plugin for playing with an agent instead of assigning it work. See [PLAN.md](PLAN.md) and [docs/decisions.md](docs/decisions.md).
 
-**Status: milestone 3.** Draw someone, with a simple pen or with brush, fill and mirror, and bring them to life. The agent looks at your drawing, names them, and plays along: it talks, reacts, draws things of its own and remembers the story. Draw more, also on the character itself, or type to it on the page. Meanwhile its helpers invent surprises for your story, which you can take or refuse. The story is a book: the agent turns the page and draws a new place when the story moves on, you can turn and leaf back too, and in the end you can read, print or save it. Everything is logged and can be replayed exactly. Some [sample sessions](docs/sessions.md).
+## Start
 
-## Try it
+Copy this, and paste it into [Claude Code](https://claude.com/claude-code). It installs trippinator, and then you play.
 
-`dist/` is committed, so running the plugin needs no install. Use one session per project folder at a time.
+```text
+Set up trippinator for me, so that we can go on a trip together. It is a Claude Code plugin: I draw a character in my browser, you bring it to life, and we take turns making the story stranger. The source is https://github.com/mhjort/trippinator
 
-```sh
-claude --model claude-sonnet-5-6 --plugin-dir ~/Projects/own/trippinator --allowedTools 'mcp__plugin_trip_canvas__*'
+1. Check that `node --version` is 20 or newer. If it is not, tell me how to get it, and stop.
+2. Install the plugin. Run these one after the other:
+   claude plugin marketplace add mhjort/trippinator
+   claude plugin install trip@trippinator
+3. Ask me one question: may the canvas tools of this plugin run without asking me each time? Playing is no fun otherwise. If I say yes, add "mcp__plugin_trip_canvas__*" to permissions.allow in .claude/settings.local.json in this folder, and keep everything else that is in that file.
+4. Then tell me to type these two commands, one at a time, and nothing more:
+   /reload-plugins
+   /trip:start
+   The second one prints an address. I open it in my browser and draw someone.
+
+If a step fails, show me the error and say what you would do about it. Do not work around it.
 ```
 
-On the author's machine, use `claude-personal` instead of `claude`. If your account has no Sonnet 5.6, `--model sonnet` works too.
+Next time, `/trip:start` is all you need, in any folder. Trips are saved in `.trip` in the folder where you start. It works well on Sonnet, which is fast: `/model sonnet`.
 
-Type `/trip:start` and open the address it prints.
+To update: `claude plugin marketplace update trippinator` and `claude plugin update trip@trippinator`. To remove it: `claude plugin uninstall trip@trippinator`.
 
-`--allowedTools` stops permission prompts for the session. To make that permanent, add `mcp__plugin_trip_canvas__*` to `permissions.allow` in your settings.
+Only Claude Code is supported for now.
+
+## What it is
+
+**Status: milestone 4.** Draw someone, with a simple pen or with brush, fill and mirror, and bring them to life. The agent looks at your drawing, names them, and plays along: it talks, reacts, draws things of its own and remembers the story. Draw more, also on the character itself, or type to it on the page. Meanwhile its helpers invent surprises for your story, which you can take or refuse. The story is a book: the agent turns the page and draws a new place when the story moves on, you can turn and leaf back too, and in the end you can read, print or save it. Things get in the character's way, and what you draw or say is the answer. What you ask for hangs on the page as a balloon until it is there. Draw a door and your character goes in; circle something with the magnifying glass and there is a place inside it. Draw a ball and it rolls: your lines are its ramps. The art style follows the story. Everything is logged and can be replayed exactly. Some [sample sessions](docs/sessions.md).
+
+## Run it from the source
+
+`dist/` is committed, so this needs no `npm install`. Use one session per project folder at a time.
+
+```sh
+claude --model sonnet --plugin-dir <path to this repository> --allowedTools 'mcp__plugin_trip_canvas__*'
+```
+
+Then type `/trip:start`. On the author's machine, use `claude-personal` instead of `claude`.
 
 Two other ways for moves to reach the agent exist for comparison: `/trip:start wait`, and `/trip:start channel` with `--dangerously-load-development-channels plugin:trip@inline`.
 
@@ -32,7 +56,7 @@ npm run replay -- .trip/<session-id>/events.jsonl
 node scripts/bench.mjs <folder of a running trip>   # 10 moves, about a minute
 ```
 
-`evals/run.sh .trip/eval/1` plays five live sessions with scripted drawings and prints what the agent did. It uses tmux, Chrome and your Claude quota. `TRIP_MODE=long` plays longer ones, `TRIP_MODE=ask` checks that plain requests really happen, and `TRIP_MODE=ideas TRIP_MINUTES=10` answers proposals. `TRIP_MODE=book` turns pages.
+`evals/run.sh .trip/eval/1` plays five live sessions with scripted drawings and prints what the agent did. It uses tmux, Chrome and your Claude quota. `TRIP_MODE=long` plays longer ones, `TRIP_MODE=ask` checks that plain requests really happen, and `TRIP_MODE=ideas TRIP_MINUTES=10` answers proposals. `TRIP_MODE=book` turns pages, `TRIP_MODE=game` answers problems, and `TRIP_MODE=ways` draws a door and uses the magnifying glass.
 
 - `src/engine/`: rig, world, drawing and replay. No browser, no clock, no randomness.
 - `src/canvas/`: the page.
@@ -41,3 +65,7 @@ node scripts/bench.mjs <folder of a running trip>   # 10 moves, about a minute
 - `src/server/`: MCP tools, web server, log, and the monitor.
 
 Plans that are not built yet: [docs/ideas.md](docs/ideas.md).
+
+## Licence
+
+Copyright 2026 Markus Hjort. Licensed under the [Apache License 2.0](LICENSE). The built files in `dist/` contain other software and fonts under their own licences: [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).

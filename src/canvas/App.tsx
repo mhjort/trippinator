@@ -10,9 +10,12 @@ const KINDS: Record<Tool["kind"], [name: string, key: string, icon: ReactNode]> 
   brush: ["Brush", "b", <path d="M20 4c-5 2-9 6-11 10l2 2c4-3 7-7 9-12zM8 15c-3 0-2 4-5 5 4 1 8 0 7-3z" />],
   fill: ["Fill", "f", <path d="M10 4l8 8-7 7-7-7zM10 4L8 2M4 12h14M20 15c-2 3-2 5 0 5s2-2 0-5z" />],
   eraser: ["Eraser", "e", <path d="M4 15L14 5l6 6-9 9H8zM9 10l6 6M12 20h8" />],
+  lens: ["Look closer", "l", <path d="M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13zM15.5 15.5L21 21" />],
 };
 const Icon = ({ children }: { children: ReactNode }) => <svg viewBox="0 0 24 24" aria-hidden="true">{children}</svg>;
 const colourOf = (c: number) => (c ? COLOURS[c] : "var(--ink)");
+/** Tools without a colour. */
+const inkless = (t: Tool) => t.kind === "eraser" || t.kind === "lens";
 const roomy = () => innerWidth >= 700;
 
 /** Grows with the text. Enter sends, Shift and Enter starts a new line. */
@@ -47,13 +50,13 @@ function Strip({ tool, change, open, setOpen, trip }: StripProps) {
     <section aria-label="Drawing tools" className={open ? "strip open" : "strip"}>
       <button className="held" aria-expanded={open} aria-label="Tools" title={open ? "Fold the tools away (T)" : `${kind}. Open the tools (T)`} onClick={() => setOpen(!open)}>
         <Icon>{open ? <path d="M15 5l-7 7 7 7" /> : icon}</Icon>
-        {!open && tool.kind !== "eraser" && <i style={{ background: colourOf(tool.colour) }} />}
+        {!open && !inkless(tool) && <i style={{ background: colourOf(tool.colour) }} />}
       </button>
       {open && (
         <>
           <div>
-            {Object.entries(KINDS).map(([k, [name, key, icon]]) => (
-              <button key={k} aria-label={name} title={`${name} (${key.toUpperCase()})`} aria-pressed={tool.kind === k} onClick={() => change({ kind: k as Tool["kind"] })}>
+            {Object.entries(KINDS).filter(([k]) => !drawing || k !== "lens").map(([k, [name, key, icon]]) => (
+              <button key={k} aria-label={name} title={`${k === "lens" ? "Look closer: circle something" : name} (${key.toUpperCase()})`} aria-pressed={tool.kind === k} onClick={() => change({ kind: k as Tool["kind"] })}>
                 <Icon>{icon}</Icon>
               </button>
             ))}
@@ -61,7 +64,7 @@ function Strip({ tool, change, open, setOpen, trip }: StripProps) {
           <div>
             {PENS.map((name, i) => (
               <button
-                key={name} className="pen" aria-label={`${name} pen`} title={`${name} (${i + 1})`} aria-pressed={tool.colour === i && tool.kind !== "eraser"}
+                key={name} className="pen" aria-label={`${name} pen`} title={`${name} (${i + 1})`} aria-pressed={tool.colour === i && !inkless(tool)}
                 style={{ background: colourOf(i) }} onClick={() => change({ colour: i })}
               />
             ))}
@@ -111,7 +114,10 @@ function Book({ name, pages, onClose }: { name: string; pages: Leaves; onClose: 
   const save = () => {
     const page = document.implementation.createHTMLDocument(title), style = page.createElement("style"), charset = page.createElement("meta");
     charset.setAttribute("charset", "utf-8");
-    style.textContent = `body{margin:0 auto;max-width:900px;padding:24px;background:#fffaf0;color:#1b1916;font:20px/1.4 "Patrick Hand","Comic Sans MS",cursive}
+    const used = new Set(["Patrick Hand", ...pages.map((p) => p.font)]), fonts = [...document.styleSheets].flatMap((s) => [...s.cssRules])
+      .filter((r) => r instanceof CSSFontFaceRule && used.has(r.style.getPropertyValue("font-family").replace(/"/g, ""))).map((r) => r.cssText).join("\n");
+    style.textContent = `${fonts}
+body{margin:0 auto;max-width:900px;padding:24px;background:#fffaf0;color:#1b1916;font:20px/1.4 "Patrick Hand","Comic Sans MS",cursive}
 h1{text-align:center;font-weight:400}article{margin:0 0 56px;break-inside:avoid}img{width:100%;border:3px solid;border-radius:14px 18px 13px 20px;box-sizing:border-box}
 p{margin:8px 0}.first{font-size:30px;line-height:1.15}.human{opacity:.65;font-style:italic}`;
     page.head.append(charset, style);
@@ -129,10 +135,10 @@ p{margin:8px 0}.first{font-size:30px;line-height:1.15}.human{opacity:.65;font-st
       </menu>
       <section ref={story} className="story">
         <h1>{title}</h1>
-        {pages.map(({ picture, lines }, i) => {
+        {pages.map(({ picture, lines, font }, i) => {
           const first = lines.findIndex((l) => l.who === "agent");
           return (
-            <article key={i}>
+            <article key={i} style={{ fontFamily: `"${font}", "Patrick Hand", cursive` }}>
               <img src={picture} alt={`Page ${i + 1}`} />
               {lines.map((l, j) => <p key={j} className={j === first ? "first" : l.who}>{l.who === "human" ? `“${l.text}”` : l.text}</p>)}
             </article>
@@ -151,11 +157,12 @@ export function App({ trip }: { trip: Trip }) {
   const canvas = useRef<HTMLCanvasElement>(null), held = useRef(tool);
   held.current = tool;
   /** Picking a colour while erasing means that you want to draw again. */
-  const change = (c: Partial<Tool>) => setTool((t) => ({ ...t, ...(c.colour !== undefined && t.kind === "eraser" && { kind: "pen" }), ...c }));
+  const change = (c: Partial<Tool>) => setTool((t) => ({ ...t, ...(c.colour !== undefined && inkless(t) && { kind: "pen" }), ...c }));
 
   useEffect(() => trip.attach(canvas.current!, () => held.current), [trip]);
   // The tools are out while someone is being drawn, and make room when they come alive.
   useEffect(() => {
+    if (mode !== "live") setTool((t) => (t.kind === "lens" ? { ...t, kind: "pen" } : t));
     setOpen(mode === "draw" && roomy());
     setMore(false);
   }, [mode]);
@@ -175,7 +182,7 @@ export function App({ trip }: { trip: Trip }) {
         return trip.input({ type: e.shiftKey ? "redo" : "undo" });
       }
       const kind = Object.entries(KINDS).find(([, [, k]]) => k === key)?.[0] as Tool["kind"] | undefined;
-      if (kind) change({ kind });
+      if (kind && (kind !== "lens" || trip.snapshot().mode === "live")) change({ kind });
       else if (PENS[Number(key) - 1]) change({ colour: Number(key) - 1 });
       else if (key === "s") setTool((t) => ({ ...t, smooth: !t.smooth }));
       else if (key === "m") setTool((t) => ({ ...t, mirror: !t.mirror }));
@@ -198,7 +205,7 @@ export function App({ trip }: { trip: Trip }) {
     <main className={view.drawing ? "busy" : undefined}>
       <canvas ref={canvas} aria-label="Drawing area" data-tool={tool.kind} onPointerDown={() => setMore(false)} />
       {tool.mirror && mode === "draw" && <div className="axis" />}
-      <header aria-live="polite">
+      <header aria-live="polite" style={{ fontFamily: `"${view.font[0]}", "Patrick Hand", cursive`, zoom: view.font[1] }}>
         <h1 className={caption.agent ? "agent" : undefined}>{caption.title}</h1>
         <p>{caption.sub}</p>
       </header>
@@ -232,7 +239,7 @@ export function App({ trip }: { trip: Trip }) {
       <nav>
         {mode !== "origin" && <Talk onSay={(text) => trip.input({ type: "talk", text })} />}
         {mode === "draw" && (
-          <button className="strong" disabled={view.empty} onClick={() => trip.input({ type: "go" })}>Bring it to life</button>
+          <button className="strong" disabled={view.empty} onClick={() => trip.input({ type: "go", roll: true })}>Bring it to life</button>
         )}
         {mode !== "draw" && (
           <div className="more">

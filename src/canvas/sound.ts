@@ -28,22 +28,22 @@ export function rumble(seed: number) {
   }
 }
 
-/** A page is turned: a short breath of paper. */
-export function rustle() {
+/** A page is turned: a short breath of paper. Diving into another page sounds deeper and longer. */
+export function rustle(deep = false) {
   if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
   try {
     audio ??= new AudioContext();
     void audio.resume();
-    const rate = audio.sampleRate, buffer = audio.createBuffer(1, Math.floor(rate * 0.8), rate), data = buffer.getChannelData(0), random = seeded(11);
+    const rate = audio.sampleRate, buffer = audio.createBuffer(1, Math.floor(rate * (deep ? 1.2 : 0.8)), rate), data = buffer.getChannelData(0), random = seeded(11);
     for (let i = 0; i < data.length; i++) {
       const t = i / data.length;
-      data[i] = (random() * 2 - 1) * Math.sin(Math.PI * t) ** 2 * (0.5 + 0.5 * Math.sin(t * 40 + Math.sin(t * 23) * 3));
+      data[i] = (random() * 2 - 1) * Math.sin(Math.PI * t) ** 2 * (deep ? 1 : 0.5 + 0.5 * Math.sin(t * 40 + Math.sin(t * 23) * 3));
     }
     const source = audio.createBufferSource(), filter = audio.createBiquadFilter(), gain = audio.createGain();
     source.buffer = buffer;
     filter.type = "bandpass";
-    filter.frequency.setValueAtTime(1400, audio.currentTime);
-    filter.frequency.linearRampToValueAtTime(3600, audio.currentTime + 0.6);
+    filter.frequency.setValueAtTime(deep ? 250 : 1400, audio.currentTime);
+    filter.frequency.linearRampToValueAtTime(deep ? 1500 : 3600, audio.currentTime + (deep ? 1 : 0.6));
     gain.gain.value = 0.16;
     source.connect(filter).connect(gain).connect(audio.destination);
     source.start();

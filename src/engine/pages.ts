@@ -1,5 +1,6 @@
 // The storybook: what a page is made of, and how one is turned.
 import type { Point, Stroke } from "./geometry.ts";
+import type { Link } from "./gate.ts";
 import type { Act } from "./hero.ts";
 
 /** Paper and ground colours, and whether lines are light on it. */
@@ -36,6 +37,8 @@ export interface Page {
   lines: { who: "agent" | "human"; text: string }[];
   /** Everything that lives on the page, while another one is open. */
   kept: Record<string, unknown> | null;
+  /** How it was reached, unless the page was simply turned. */
+  link?: Link;
 }
 
 export const MOST_PAGES = 30;

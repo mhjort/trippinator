@@ -133,7 +133,7 @@ test("the agent's line is not interrupted by small remarks", () => {
   const { w, run } = alive();
   w.apply({ type: "say", line: "He owes the sun forty euros" });
   w.apply({ type: "talk", text: "why?" });
-  assert.deepEqual(w.caption, { title: "He owes the sun forty euros", sub: "You: why?", agent: true });
+  assert.deepEqual(w.caption, { title: "He owes the sun forty euros", sub: "", agent: true });
   for (const i of rock(650, 50)) w.apply(i);
   run(2);
   assert.equal(w.caption.title, "He owes the sun forty euros");

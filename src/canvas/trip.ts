@@ -1,9 +1,11 @@
 import type { Point } from "../engine/geometry.ts";
 import { drawPicture, pictureSize, summary, type View } from "../engine/picture.ts";
-import { drawPage, drawWorld } from "../engine/render.ts";
+import { drawPage, drawStrokes, drawWorld } from "../engine/render.ts";
+import { between } from "../engine/gate.ts";
+import { LOOKS } from "../engine/styles.ts";
 import { Session, STEP } from "../engine/session.ts";
 import type { Sandbox } from "../engine/script.ts";
-import type { Input } from "../engine/world.ts";
+import type { Input, World } from "../engine/world.ts";
 import { Link } from "./link.ts";
 import { rumble, rustle } from "./sound.ts";
 
@@ -20,7 +22,7 @@ async function toPng(size: [number, number], draw: (g: CanvasRenderingContext2D)
 
 /** What the person holds. */
 export interface Tool {
-  kind: "pen" | "brush" | "fill" | "eraser";
+  kind: "pen" | "brush" | "fill" | "eraser" | "lens";
   colour: number;
   size: number;
   smooth: boolean;
@@ -53,6 +55,8 @@ export class Trip {
       this.session.mark();
       this.link.send();
     });
+    // The canvas cannot wait for a font when it needs one.
+    for (const { font } of Object.values(LOOKS)) void document.fonts.load(`20px "${font[0]}"`);
     this.refresh();
   }
 
@@ -92,12 +96,12 @@ export class Trip {
     const w = this.session.world, width = 1200, height = Math.round((width * w.H) / w.W);
     return Promise.all(
       w.pages.map(async ({ lines }, n) => {
-        const page = w.seen(n);
+        const page: World = Object.assign(Object.create(w.seen(n)), { wishes: [], offer: null });
         const png = await toPng([width, height], (g) => {
           g.scale(width / w.W, width / w.W);
           drawPage(g, page);
         });
-        return { picture: `data:image/png;base64,${png}`, lines: [...lines], dark: page.dark };
+        return { picture: `data:image/png;base64,${png}`, lines: [...lines], font: LOOKS[page.style].font[0] };
       }),
     );
   }
@@ -109,13 +113,13 @@ export class Trip {
     return {
       mode: w.mode, caption: w.caption, tip: w.tip, dark: w.dark,
       drawing: !!w.current, empty: !w.strokes.length, canUndo: w.canUndo, canRedo: w.canRedo,
-      page: w.at, pages: w.pages.length, turning: !!w.turn, name: w.name,
+      page: w.at, pages: w.pages.length, turning: w.turn ? (between(w.pages, w.turn.from, w.at)?.link.way ?? "turn") : null, name: w.name, font: LOOKS[w.style].font,
     };
   }
   private refresh() {
     const view = this.look(), key = JSON.stringify(view);
     if (key === this.viewKey) return;
-    if (view.turning && !this.view?.turning) rustle();
+    if (view.turning && !this.view?.turning) rustle(view.turning !== "turn");
     this.view = view;
     this.viewKey = key;
     for (const f of this.listeners) f();
@@ -140,6 +144,8 @@ export class Trip {
     });
     resize.observe(canvas);
 
+    /** The loop that is being drawn with the magnifying glass. */
+    let loop: Point[] = [];
     let pointer: number | null = null, tool = holding(), from: Point = [0, 0];
 
     // Brush width: pressure when there is a pen that knows it, or else speed. Slow is thick, fast is thin.
@@ -167,6 +173,7 @@ export class Trip {
       canvas.setPointerCapture(pointer);
       tool = holding();
       from = at(e);
+      if (tool.kind === "lens") return void (loop = [from]);
       if (tool.kind === "fill") return this.input({ type: "fill", c: tool.colour, at: from });
       if (tool.kind === "eraser") return this.input({ type: "rub", p: [from], phase: "start" });
       before = null;
@@ -181,6 +188,7 @@ export class Trip {
     on("pointermove", (e) => {
       if (e.pointerId !== pointer) return;
       if (tool.kind === "fill") return;
+      if (tool.kind === "lens") return void loop.push(at(e));
       const some = e.getCoalescedEvents?.() ?? [], all = some.length ? some : [e];
       if (tool.kind === "eraser") return this.input({ type: "rub", p: all.map(at), phase: "move" });
       this.input({ type: "move", p: all.map(at), ...(tool.kind === "brush" && { w: all.map(widthAt) }) });
@@ -189,6 +197,11 @@ export class Trip {
       if (e.pointerId !== pointer) return;
       pointer = null;
       if (tool.kind === "fill") return;
+      if (tool.kind === "lens") {
+        this.input({ type: "peek", p: loop });
+        loop = [];
+        return;
+      }
       if (tool.kind === "eraser") {
         const to = at(e);
         if (Math.hypot(to[0] - from[0], to[1] - from[1]) < 8) this.input({ type: "rub", p: [to], phase: "tap" });
@@ -210,6 +223,7 @@ export class Trip {
         if (this.session.tick % 300 === 0) this.session.mark();
       }
       drawWorld(pen, world);
+      if (loop.length > 1) drawStrokes(pen, world, [{ c: 0, p: loop }], 4);
       this.refresh();
       this.link.send();
       request = requestAnimationFrame(frame);

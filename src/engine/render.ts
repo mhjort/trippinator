@@ -2,6 +2,10 @@
 import { box, jitter, mod, oval, type Point, sharp, type Stroke } from "./geometry.ts";
 import { type Hero, posed } from "./hero.ts";
 import { fold, layout, MOODS, type Scene, SKETCH, TURN } from "./pages.ts";
+import { popped, shape, target, type Wish } from "./wishes.ts";
+import { between, type Lens, lensAt, type Link } from "./gate.ts";
+import { radius } from "./physics.ts";
+import { fontOf, LOOKS, RESTYLE, tint } from "./styles.ts";
 import { type Emote, LOOP, PEN, type World, ZONE } from "./world.ts";
 
 /** The part of a canvas context the engine uses. */
@@ -12,22 +16,61 @@ const DARK = { paper: "rgb(28, 43, 102)", ink: "rgb(255, 242, 207)", ground: "rg
 /** A page has its own colours, unless night or day falls on it. */
 export function palette(w: World) {
   const mood = w.scene && MOODS[w.scene.mood], plain = w.dark ? DARK : LIGHT;
-  return mood && mood[2] === w.dark ? { paper: mood[0], ink: plain.ink, ground: mood[1] } : plain;
+  const own = mood && mood[2] === w.dark ? { paper: mood[0], ink: plain.ink, ground: mood[1] } : plain, { style, dark } = w;
+  if (style === "scribble") return own;
+  return { paper: tint(style, own.paper, "paper", dark), ink: tint(style, own.ink, "ink", dark), ground: tint(style, own.ground, "ground", dark) };
 }
+/** A pen colour as the style shows it. Number 0 is ink. */
+export const penColour = (w: World, c: number) => (c ? tint(w.style, COLOURS[c], "pen", w.dark) : palette(w).ink);
 
 /** Pen colours. Number 0 is ink, which follows the light. The person has the first four, the agent has all. */
 export const COLOURS = ["ink", "#d6213a", "#1769e0", "#ffffff", "#f5a800", "#2f9e4f", "#8a5a2b", "#f48fb1", "#1b1916"];
 export const COLOUR_NAMES = ["ink", "red", "blue", "white", "gold", "green", "brown", "pink", "black"] as const;
 
-/** A hand-drawn line that shivers a little, seven times a second. */
+/** A hand-drawn line, in the manner of the style. */
 export function line(g: Pen, w: World, P: Point[], c: number, width: number, seed = 0, brush?: number[]) {
   if (!P.length) return;
+  const { style } = w, look = LOOKS[style], wide = width * look.width;
+  if (style === "scribble") return trace(g, w, P, c, width, seed, brush);
+  const base = g.globalAlpha;
+  const pass = (alpha: number, k: number, n: number) => {
+    g.globalAlpha = base * alpha;
+    trace(g, w, P, c, Math.max(0.8, wide * k), seed + n, brush);
+  };
+  if (style === "neon") {
+    pass(0.16, 4.2, 0);
+    pass(0.3, 2.2, 0);
+    pass(1, 1, 0);
+  } else if (style === "chalk") {
+    pass(0.5, 1.5, 0);
+    pass(0.55, 0.8, 3);
+    pass(0.45, 0.5, 6);
+  } else if (style === "ink") {
+    pass(1, 1, 0);
+    pass(0.6, 0.45, 4);
+  } else if (style === "watercolour") pass(0.8, 1, 0);
+  else {
+    if (style === "papercut" && width > 2) {
+      g.save();
+      g.translate(5, 7);
+      g.globalAlpha = base * 0.2;
+      trace(g, w, P, 8, wide, seed, brush);
+      g.restore();
+    }
+    pass(1, 1, 0);
+  }
+  g.globalAlpha = base;
+}
+
+/** One stroke of the pen. It shivers a little, seven times a second. */
+function trace(g: Pen, w: World, P: Point[], c: number, width: number, seed: number, brush?: number[]) {
+  const shake = 1.4 * LOOKS[w.style].shake;
   const f = w.calm ? 0 : (Math.floor(w.T * 7) % 3) + 1;
   const shaky = (q: Point, i: number): Point => [
-    q[0] + jitter(i + seed * 7, f) * 1.4,
-    q[1] + jitter(i + seed * 7, f + 9) * 1.4,
+    q[0] + jitter(i + seed * 7, f) * shake,
+    q[1] + jitter(i + seed * 7, f + 9) * shake,
   ];
-  g.strokeStyle = c ? COLOURS[c] : palette(w).ink;
+  g.strokeStyle = penColour(w, c);
   // A brush changes its width on the way, in steps too small to see.
   const wide = (i: number) => Math.max(0.5, Math.round(width * (brush?.[i] ?? 1) * 2) / 2);
   let now = brush ? wide(0) : width;
@@ -56,8 +99,8 @@ export const thinLine = (g: Pen, w: World, P: Point[], c: number, seed: number) 
 /** A stroke, filled first if it should be. */
 export function drawStroke(g: Pen, w: World, s: Stroke, P: Point[], width: number, seed: number) {
   if (s.f) {
-    g.fillStyle = s.c ? COLOURS[s.c] : palette(w).ink;
-    fillShape(g, P);
+    g.fillStyle = penColour(w, s.c);
+    fillShape(g, w, P);
   }
   line(g, w, P, s.c, width * (s.s ?? 1), seed, s.w);
 }
@@ -70,16 +113,130 @@ export function drawStrokes(g: Pen, w: World, all: Stroke[], width: number, seed
     return [{ c: s.u ? s.c : s.in!, P: points(s, i), size: b.w * b.h }];
   });
   for (const { c, P } of fills.sort((a, b) => b.size - a.size)) {
-    g.fillStyle = c ? COLOURS[c] : palette(w).ink;
-    fillShape(g, P);
+    g.fillStyle = penColour(w, c);
+    fillShape(g, w, P);
   }
   all.forEach((s, i) => s.u || drawStroke(g, w, s, points(s, i), width, seed + i));
 }
 
-function fillShape(g: Pen, P: Point[]) {
+/** Fills a shape with the current colour, in the manner of the style. */
+function fillShape(g: Pen, w: World, P: Point[]) {
+  const outline = (dx = 0, dy = 0) => {
+    g.beginPath();
+    for (const p of P) g.lineTo(p[0] + dx, p[1] + dy);
+  };
+  const { fill } = LOOKS[w.style], base = g.globalAlpha;
+  if (fill === "flat") {
+    outline();
+    return g.fill();
+  }
+  const colour = g.fillStyle, b = box([{ p: P }]), size = b.w * b.h;
+  if (fill === "glow") {
+    g.globalAlpha = base * 0.3;
+    outline();
+    g.fill();
+  } else if (fill === "shadow") {
+    // A sheet that lies a little above the paper, with its cut edge in the light.
+    g.fillStyle = "#00000030";
+    outline(7, 10);
+    g.fill();
+    g.fillStyle = "#ffffffb0";
+    outline(-2, -2.5);
+    g.fill();
+    g.fillStyle = colour;
+    if (base > 0.8) g.globalAlpha = 1; // paper hides what lies under it
+    outline();
+    g.fill();
+  } else if (fill === "wash") {
+    // Three thin layers that do not quite meet.
+    for (const [dx, dy, a] of [[0, 0, 0.5], [2.5, -2, 0.3], [-2, 2.5, 0.3]]) {
+      g.globalAlpha = base * a;
+      outline(dx, dy);
+      g.fill();
+    }
+  } else {
+    outline();
+    g.globalAlpha = base * (fill === "hatch" ? (w.dark ? 0.2 : 0.3) : 1);
+    g.fill();
+    if (size < 60) return void (g.globalAlpha = base);
+    g.save();
+    outline();
+    g.clip();
+    // Large areas get wider gaps, so that they cost no more than small ones.
+    const gap = Math.max(fill === "dots" ? 7 : 6, Math.sqrt(size) / (fill === "dots" ? 20 : 34));
+    g.beginPath();
+    if (fill === "dots") {
+      g.globalAlpha = base * 0.2;
+      g.fillStyle = COLOURS[8];
+      for (let y = b.y + gap / 2, n = 0; y < b.b; y += gap, n++)
+        for (let x = b.x + (n % 2 ? gap : gap / 2); x < b.r; x += gap) {
+          const r = gap * 0.36 * Math.min(1, 0.25 + (y - b.y) / b.h);
+          g.moveTo(x + r, y);
+          g.arc(x, y, r, 0, 6.3);
+        }
+      g.fill();
+    } else {
+      const carved = fill === "carved";
+      g.strokeStyle = carved ? palette(w).paper : colour;
+      g.globalAlpha = base * (carved ? 0.75 : 0.85);
+      g.lineWidth = carved ? 1.6 : Math.min(2.2, gap * 0.24);
+      for (let d = -b.h, n = 0; d < b.w; d += carved ? gap * 2 : gap, n++) {
+        const u = carved ? 0.55 + jitter(n, 3) * 0.7 : 0, v = carved ? u + 0.2 + jitter(n, 4) * 0.2 : 1, wobble = jitter(n, 7) * gap * 0.5;
+        g.moveTo(b.x + d + b.h * (1 - u) + wobble, b.y + b.h * u);
+        g.lineTo(b.x + d + b.h * (1 - v) - wobble, b.y + b.h * v);
+      }
+      g.stroke();
+    }
+    g.restore();
+  }
+  g.fillStyle = colour;
+  g.globalAlpha = base;
+}
+
+/** What the paper itself looks like. */
+function drawTexture(g: Pen, w: World) {
+  const { W, H, style, pan } = w;
+  if (style === "scribble" || style === "papercut" || style === "ink") return;
+  g.save();
   g.beginPath();
-  for (const p of P) g.lineTo(p[0], p[1]);
-  g.fill();
+  if (style === "blueprint" || style === "neon") {
+    g.strokeStyle = style === "neon" ? "#ff4fd8" : "#ffffff";
+    g.globalAlpha = style === "neon" ? 0.1 : 0.13;
+    g.lineWidth = 1;
+    for (let x = -mod(pan, 40); x < W; x += 40) (g.moveTo(x, 0), g.lineTo(x, H));
+    for (let y = 0; y < H; y += 40) (g.moveTo(0, y), g.lineTo(W, y));
+    g.stroke();
+  } else if (style === "comic") {
+    g.fillStyle = w.dark ? "#ffffff" : "#ffffff";
+    g.globalAlpha = w.dark ? 0.1 : 0.32;
+    const gap = Math.max(15, W / 60);
+    for (let y = 0, n = 0; y < H * 0.62; y += gap, n++) {
+      const r = gap * 0.42 * (1 - y / (H * 0.62));
+      for (let x = n % 2 ? gap / 2 : 0; x < W; x += gap) (g.moveTo(x + r, y), g.arc(x, y, r, 0, 6.3));
+    }
+    g.fill();
+  } else if (style === "linocut") {
+    // Marks of the knife that were left standing.
+    g.strokeStyle = palette(w).ink;
+    g.globalAlpha = 0.2;
+    g.lineWidth = 2;
+    for (let i = 0; i < 70; i++) {
+      const x = mod((jitter(i, 1) + 0.5) * W * 1.4 - pan * 0.2, W * 1.2) - W * 0.1, y = (jitter(i, 2) + 0.5) * H, l = 12 + jitter(i, 5) * 18;
+      g.moveTo(x, y);
+      g.lineTo(x + l, y - l * 0.25);
+    }
+    g.stroke();
+  } else {
+    // Wet spots, or a badly wiped board.
+    g.fillStyle = "#ffffff";
+    for (let i = 0; i < 9; i++) {
+      g.globalAlpha = style === "chalk" ? 0.025 : 0.13;
+      g.beginPath();
+      g.ellipse((jitter(i, 1) + 0.5) * W, (jitter(i, 2) + 0.5) * H, W * (0.12 + jitter(i, 3) * 0.12), H * (0.1 + jitter(i, 4) * 0.1), jitter(i, 5), 0, 6.3);
+      g.fill();
+    }
+  }
+  g.restore();
 }
 
 export function drawHero(g: Pen, w: World, h: Hero) {
@@ -94,8 +251,17 @@ export function drawHero(g: Pen, w: World, h: Hero) {
     g.fill();
   }
   g.translate(h.dx, -h.bob);
-  g.rotate(h.tilt);
-  g.scale(h.k * h.face * (1 + h.sq), h.k * (1 - h.sq));
+  if (h.roll) {
+    // It turns around its middle and is not mirrored: a ball has no front.
+    g.scale(1 + h.sq, 1 - h.sq);
+    g.translate(0, -radius(h));
+    g.rotate(h.roll.a);
+    g.translate(0, (h.h * h.k) / 2);
+    g.scale(h.k, h.k);
+  } else {
+    g.rotate(h.tilt);
+    g.scale(h.k * h.face * (1 + h.sq), h.k * (1 - h.sq));
+  }
   drawStrokes(g, w, h.ss, PEN / Math.sqrt(h.k), 0, (_, n) => posed(h, n, w.T));
   g.restore();
 }
@@ -117,7 +283,7 @@ function drawSun(g: Pen, w: World) {
   if (w.dark && w.nightFell) return drawMoon(g, w);
   const { R, x, y } = w.sun(), turn = w.calm ? 0 : w.T * 0.15;
   const at = (t: number, r: number): Point => [x + Math.cos(t) * r, y + Math.sin(t) * r];
-  g.fillStyle = w.scene ? LIGHT.ground : palette(w).ground;
+  g.fillStyle = w.scene ? tint(w.style, LIGHT.ground, "pen", w.dark) : palette(w).ground;
   g.beginPath();
   g.arc(x + 2, y + 2, R, 0, 7);
   g.fill();
@@ -137,7 +303,7 @@ export function drawCloud(g: Pen, w: World, x: number, y: number, wet = false, t
     }
   const moved = P.map((p): Point => [x + p[0], y + p[1]]);
   g.fillStyle = tone;
-  fillShape(g, moved);
+  fillShape(g, w, moved);
   thinLine(g, w, moved, 0, 260);
 }
 
@@ -188,7 +354,7 @@ function landscape(w: World) {
   const A = LAND[i], B = LAND[(i + 1) % 4], mix = (a: number, b: number) => a + (b - a) * k;
   const a = A[w.dark ? 1 : 0], b = B[w.dark ? 1 : 0];
   return {
-    colour: `rgb(${a.map((v, j) => Math.round(mix(v, b[j]))).join()})`,
+    colour: tint(w.style, `rgb(${a.map((v, j) => Math.round(mix(v, b[j]))).join()})`, "ground", w.dark),
     hill: mix(A[2], B[2]),
     peak: mix(A[3], B[3]),
   };
@@ -221,7 +387,7 @@ function drawScenery(g: Pen, w: World, L: ReturnType<typeof landscape>) {
       if (filled) {
         g.globalAlpha = 0.55;
         g.fillStyle = L.colour;
-        fillShape(g, P);
+        fillShape(g, w, P);
       }
       g.globalAlpha = 0.5;
       line(g, w, sharp(P), 0, 3, 300 + i * 5 + n);
@@ -286,14 +452,14 @@ function drawLabels(g: Pen, w: World) {
   if (w.mode !== "live" || h?.state !== "live") return;
   if (w.goal) {
     const { text, found, total } = w.goal;
-    g.font = '26px "Patrick Hand", cursive';
+    g.font = fontOf(w.style, 26);
     g.textAlign = "left";
     g.fillStyle = palette(w).ink;
     g.fillText(total ? `${text}  ${found}/${total}` : text, 20, w.W < 560 ? 175 : 150);
   }
   if (w.away) return;
   if (w.name) {
-    g.font = '24px "Patrick Hand", cursive';
+    g.font = fontOf(w.style, 24);
     g.textAlign = "center";
     g.fillStyle = palette(w).ink;
     g.fillText(w.name, h.x, w.G + 34);
@@ -307,6 +473,109 @@ function drawLabels(g: Pen, w: World) {
     EMOTE_SHAPES[e.kind].forEach(([c, P], i) => line(g, w, P, c, 3.5, 290 + i));
     g.restore();
   }
+}
+
+/** A balloon with what the person asked for. While the agent makes it, a pencil scribbles in it. It bursts where the thing appears. */
+function drawWish(g: Pen, w: World, q: Wish) {
+  const { lines, a, b: low } = shape(q.text), making = q.state === "promised", b = low + (making ? 9 : 0), pop = popped(w, q), { ink } = palette(w);
+  const [tx, ty] = target(w, q), way = Math.atan2(ty - q.y, tx - q.x);
+  g.save();
+  const burst = pop > 0 && q.state === "done";
+  g.translate(burst ? tx : q.x, burst ? ty : q.y);
+  if (burst) {
+    for (let i = 0; i < 9; i++) {
+      const t = (i / 9) * 6.283, near = 0.7 + pop * 0.5, far = near + 0.35 * (1 - pop);
+      line(g, w, [[Math.cos(t) * 52 * near, Math.sin(t) * 52 * near], [Math.cos(t) * 52 * far, Math.sin(t) * 52 * far]], i % 3 ? 4 : 1, 5, 620 + i);
+    }
+    return g.restore();
+  }
+  g.globalAlpha = 1 - pop;
+  const beat = making ? 1 + Math.sin(w.T * 5) * 0.015 : 1;
+  g.scale(beat, beat);
+  const edge = Array.from({ length: 27 }, (_, i): Point => {
+    // The tail is a gap in the oval, drawn out towards what it is about.
+    const t = way + 0.16 + (i / 26) * (6.283 - 0.32);
+    return [Math.sign(Math.cos(t)) * Math.abs(Math.cos(t)) ** 0.75 * a, Math.sign(Math.sin(t)) * Math.abs(Math.sin(t)) ** 0.75 * b];
+  });
+  const reach = Math.min(Math.hypot(tx - q.x, ty - q.y) - 6, Math.hypot(Math.cos(way) * a, Math.sin(way) * b) + 34);
+  const tip: Point = [Math.cos(way) * reach, Math.sin(way) * reach], all: Point[] = [...edge, tip, tip, edge[0], edge[0]];
+  g.fillStyle = w.style === "scribble" ? (w.dark ? "#101a42" : "#fffaf0") : tint(w.style, w.dark ? "#101a42" : "#fffaf0", "paper", w.dark);
+  g.beginPath();
+  for (const p of all) g.lineTo(p[0], p[1]);
+  g.fill();
+  line(g, w, all, 0, 3.5, 600 + q.id);
+  g.font = fontOf(w.style, 22);
+  g.textAlign = "center";
+  g.fillStyle = ink;
+  lines.forEach((l, i) => g.fillText(l, 0, (i - (lines.length - 1) / 2) * 24 + (making ? -6 : 3)));
+  if (making) {
+    const u = w.calm ? 1 : mod(w.T * 0.55, 1), wide = a * 0.95, n = Math.max(2, Math.ceil(u * 16));
+    const mark = Array.from({ length: n }, (_, i): Point => [-wide / 2 + (i / 15) * wide, b - 13 + (i % 2 ? 3 : -3)]);
+    line(g, w, mark, 1, 2.5, 640);
+    const [x, y] = mark.at(-1)!;
+    line(g, w, sharp([[x, y], [x + 9, y + 2], [x + 25, y + 14], [x + 20, y + 20], [x + 5, y + 9], [x, y]]), 0, 2.5, 641);
+  }
+  g.restore();
+}
+
+/** The inner page is seen in a spot of the outer one, and the view dives into it. p runs from 0 (outside) to 1 (inside). */
+function drawDive(g: Pen, outer: World, inner: World, { at, r, way }: Link, p: number) {
+  const { W, H, G } = outer, e = p * p * (3 - 2 * p), short = Math.min(W, H) / 2, far = Math.hypot(W, H) / 2, s0 = r / short, s = s0 ** (1 - e), S = s / s0;
+  const near = (S - 1) / (1 / s0 - 1), x = at[0] + (W / 2 - at[0]) * near, y = at[1] + (H / 2 - at[1]) * near;
+  g.fillStyle = palette(outer).paper;
+  g.fillRect(0, 0, W, H);
+  g.save();
+  g.translate(x, y);
+  g.scale(S, S);
+  g.translate(-at[0], -at[1]);
+  drawPage(g, outer);
+  g.restore();
+  // The spot opens first, and grows until it is the whole view.
+  const R = s * (short + (far * 1.06 - short) * e) * Math.min(1, p * 7), slim = way === "door" ? 0.62 + 0.38 * e : 1;
+  if (R < 2) return;
+  const edge = Array.from({ length: 41 }, (_, i): Point => {
+    const t = (i / 40) * 6.2832, c = Math.cos(t), d = Math.sin(t);
+    // A doorway is narrow, round at the top and flat at the bottom.
+    const flat = way === "door" && d > 0 ? 1 - (1 - e) * 0.8 : 1;
+    return [x + Math.sign(c) * Math.abs(c) ** flat * R * slim, y + Math.sign(d) * Math.abs(d) ** flat * R];
+  });
+  g.save();
+  g.beginPath();
+  for (const q of edge) g.lineTo(q[0], q[1]);
+  g.closePath();
+  g.clip();
+  // The page is wider than high: beyond its edges its paper and ground go on.
+  g.fillStyle = palette(inner).paper;
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = palette(inner).ground;
+  g.fillRect(0, y + (G - H / 2) * s, W, H);
+  g.translate(x, y);
+  g.scale(s, s);
+  g.translate(-W / 2, -H / 2);
+  drawPage(g, inner);
+  g.restore();
+  line(g, outer, edge, 0, 5 + 5 * e, 570);
+}
+
+/** The magnifying glass that the person holds over something. */
+function drawLens(g: Pen, w: World, l: Lens) {
+  const [x, y] = lensAt(w, l), r = l.r * (1 + (w.calm ? 0 : Math.sin(w.T * 4) * 0.03)), age = Math.min(1, (w.T - l.since) * 4);
+  const ring = (k: number) => Array.from({ length: 31 }, (_, i): Point => [x + Math.cos((i / 30) * 6.2832) * r * k * age, y + Math.sin((i / 30) * 6.2832) * r * k * age]);
+  g.save();
+  const base = g.globalAlpha;
+  g.globalAlpha = base * 0.22;
+  g.fillStyle = "#ffffff";
+  g.beginPath();
+  for (const q of ring(1)) g.lineTo(q[0], q[1]);
+  g.fill();
+  g.globalAlpha = base;
+  g.restore();
+  line(g, w, ring(1), 0, 6, 580);
+  const a = 0.8, c = Math.cos(a), d = Math.sin(a);
+  line(g, w, [[x + c * r, y + d * r], [x + c * (r + 20), y + d * (r + 20)], [x + c * (r + 44), y + d * (r + 44)]], 6, 11, 581);
+  // A glint that wanders while the agent is looking.
+  const t = w.calm ? -2.2 : w.T * 1.3;
+  line(g, w, Array.from({ length: 7 }, (_, i): Point => [x + Math.cos(t + i * 0.11) * r * 0.72, y + Math.sin(t + i * 0.11) * r * 0.72]), 3, 4, 582);
 }
 
 /** The place of a composed page. A new one draws itself. */
@@ -325,8 +594,25 @@ function drawScene(g: Pen, w: World, scene: Scene) {
 }
 
 export function drawWorld(g: Pen, w: World) {
-  if (!w.turn) return drawPage(g, w);
+  if (!w.turn) {
+    drawPage(g, w);
+    if (w.lens && w.mode === "live") drawLens(g, w, w.lens);
+    if (!w.restyle) return;
+    // The new style is painted over the old one, from left to right.
+    const p = Math.min(1, (w.T - w.restyle.since) / RESTYLE), edge = p * p * (3 - 2 * p) * (w.W + 160) - 80;
+    g.save();
+    g.beginPath();
+    g.moveTo(w.W + 5, -5);
+    for (let i = 0; i <= 16; i++) g.lineTo(edge + (i % 2 ? 34 : -34) + jitter(i, 8) * 30 + (i / 16 - 0.5) * -90, (i / 16) * w.H);
+    g.lineTo(w.W + 5, w.H + 5);
+    g.closePath();
+    g.clip();
+    drawPage(g, w.inStyle(w.restyle.from));
+    return g.restore();
+  }
   const before = w.seen(w.turn.from), forward = w.at > w.turn.from, p = Math.min(1, (w.T - w.turn.since) / TURN);
+  const way = between(w.pages, w.turn.from, w.at);
+  if (way) return way.inwards ? drawDive(g, before, w, way.link, p) : drawDive(g, w, before, way.link, 1 - p);
   // Leafing back is the same movement the other way round.
   const [under, over] = forward ? [w, before] : [before, w], { flat, back } = fold(w.W, w.H, forward ? p : 1 - p);
   const path = (P: Point[], dx = 0, dy = 0) => {
@@ -362,6 +648,7 @@ export function drawPage(g: Pen, w: World) {
   g.lineCap = g.lineJoin = "round";
   g.fillStyle = palette(w).paper;
   g.fillRect(0, 0, w.W, w.H);
+  drawTexture(g, w);
   if (!w.scene || w.scene.sun) drawSun(g, w);
   if (w.scene) {
     drawGround(g, w, palette(w).ground);
@@ -388,13 +675,16 @@ export function drawPage(g: Pen, w: World) {
   for (const o of w.props) {
     g.save();
     g.translate(o.x, o.y);
-    g.scale(1 + o.sq, 1 - o.sq);
+    if (o.tilt) g.rotate(o.tilt);
+    const k = o.k ?? 1;
+    g.scale((1 + o.sq) * k * (o.kx ?? 1), (1 - o.sq) * k * (o.ky ?? 1));
     drawStrokes(g, w, o.ss, PEN, 30);
     g.restore();
   }
   if (w.hero && w.mode === "live" && !w.away) drawHero(g, w, w.hero);
   drawIdeas(g, w);
   drawLabels(g, w);
+  if (w.mode === "live") for (const q of w.wishes) drawWish(g, w, q);
   drawStrokes(g, w, w.pending, PEN, 60);
   drawStrokes(g, w, w.drawing(), PEN, 99);
 }

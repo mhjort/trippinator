@@ -24,6 +24,8 @@ export interface Hero extends Rig {
   air: boolean;
   jx: number;
   spin: number;
+  /** It is a ball: angle, turning speed and speed, and what keeps it from getting stuck. See physics.ts. */
+  roll?: { a: number; v: number; vx: number; since: number; x: number; y: number; stuck: number; through: number };
   /** Running off the page. */
   gone?: boolean;
 }

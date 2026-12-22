@@ -1,10 +1,11 @@
 // Still pictures and a few facts, so that an agent can see what the person drew.
 import { mod, type Stroke } from "./geometry.ts";
-import { drawStrokes, drawWorld, palette, type Pen } from "./render.ts";
+import { lensAt } from "./gate.ts";
+import { drawPage, drawStrokes, drawWorld, palette, type Pen } from "./render.ts";
 import type { Part } from "./rig.ts";
 import { frame, LOOP, PEN, type World, ZONE } from "./world.ts";
 
-export const VIEWS = ["character", "object", "scene", "rig"] as const;
+export const VIEWS = ["character", "object", "scene", "rig", "closer"] as const;
 export type View = (typeof VIEWS)[number];
 
 const PART_COLOURS: Record<Part, string> = { body: "#1b1916", leg: "#1769e0", arm: "#d6213a", hair: "#1c7a3a" };
@@ -24,23 +25,34 @@ export function summary(w: World) {
       strokes: parts(w).map(({ s, n, part }) => `${n}:${s.u ? "colour" : part}`).join(" "),
     },
     goal: w.goal,
-    objects: w.props.length,
+    problem: w.problem && !w.problem.solved ? w.problem.text : null,
+    things: w.props.slice(-8).map((o) => `${o.id}: ${o === w.problem?.prop && !w.problem.solved ? "the problem" : `by ${o.by ?? "an idea"}`}, ${Math.round(o.w)}x${Math.round(o.h)}`),
     switched_on: [...w.on],
     on_offer: w.offer?.pitch(w) ?? null,
     page: `${w.at + 1} of ${w.pages.length}`,
     place: w.scene ? (w.scene.backdrop.length ? `a drawn page, ${w.scene.mood}` : "an empty page") : land,
     dark: w.dark,
+    style: w.style,
+    physics: w.physics,
   };
 }
 
 export const pictureSize = (w: World, view: View): [number, number] =>
   view === "scene" ? [800, Math.round((800 * w.H) / w.W)] : [560, 560];
 
-export function drawPicture(g: Pen, w: World, view: View) {
-  const [W, H] = pictureSize(w, view);
+export function drawPicture(g: Pen, world: World, view: View) {
+  // The person's lines are shown as they were drawn, whatever the style.
+  const w = view === "scene" || view === "closer" ? world : world.inStyle("scribble"), [W, H] = pictureSize(w, view);
   if (view === "scene") {
     g.scale(W / w.W, W / w.W);
     return drawWorld(g, w);
+  }
+  if (view === "closer") {
+    // What is under the magnifying glass, with a little around it.
+    const [x, y] = w.lens ? lensAt(w, w.lens) : [w.W / 2, w.H / 2], k = W / ((w.lens?.r ?? w.H / 3) * 3);
+    g.scale(k, k);
+    g.translate(W / 2 / k - x, W / 2 / k - y);
+    return drawPage(g, w);
   }
   g.lineCap = g.lineJoin = "round";
   g.fillStyle = view === "rig" ? "#ffffff" : palette(w).paper;

@@ -1,5 +1,5 @@
 // Plays one session in Chrome against a running trip and prints what the agent did.
-// Usage: node evals/play.ts <folder of a running trip> <character> [long|ask|ideas|book]
+// Usage: node evals/play.ts <folder of a running trip> <character> [long|ask|ideas|book|game|ways]
 // ideas answers every proposal, yes and no in turn, and keeps talking. TRIP_MINUTES sets how long (default 2.5).
 // ask makes five plain requests and takes a picture after each.
 // long adds a refusal, overlapping moves, an accepted idea and a silence. It takes about three minutes.
@@ -68,6 +68,83 @@ if (mode === "ask")
     await page.keyboard.press("Enter");
     await done;
   }
+if (mode === "game") {
+  // Answers every problem: with an odd drawing, with words, with another drawing. TRIP_MINUTES sets how long.
+  const at = (x: number, points: [number, number][]) => through(...points.map(([a, b]): [number, number] => [x + a, 540 - b]));
+  const things: [string, Sketch][] = [
+    ["ladder", [["Ink", at(200, [[0, 0], [10, 150]])], ["Ink", at(200, [[40, 0], [45, 150]])], ["Ink", at(200, [[2, 40], [42, 40]])], ["Ink", at(200, [[5, 90], [43, 90]])]]],
+    ["fish", [["Blue", at(180, [[0, 30], [40, 60], [90, 30], [40, 0], [0, 30]])], ["Blue", at(180, [[90, 30], [120, 60], [120, 0], [90, 30]])]]],
+    ["blob", [["Red", at(190, [[0, 10], [20, 60], [60, 40], [90, 70], [80, 5], [0, 10]])]]],
+    ["wheel", [["Ink", at(200, [[0, 40], [40, 80], [80, 40], [40, 0], [0, 40]])], ["Ink", at(200, [[40, 80], [40, 0]])]]],
+  ];
+  const words = ["it is afraid of soup", "say that we are from the newspaper"];
+  const world = () => page.evaluate(() => { const w = (window as any).trip.session.world; return { problem: w.problem && !w.problem.solved && !w.answer ? w.problem.text : null, tried: w.problem?.tried ?? 0 }; });
+  const end = Date.now() + Number(process.env.TRIP_MINUTES ?? 4) * 60_000;
+  let n = 0, said = 0, idle = Date.now();
+  while (Date.now() < end) {
+    const { problem, tried } = await world();
+    if (problem && tried >= 1) {
+      await page.waitForTimeout(1200);
+      await page.screenshot({ path: join(out, `game-${++n}-problem.png`) });
+      if (n % 3 === 0) {
+        await page.getByRole("textbox").fill(words[(n / 3 - 1) % words.length]);
+        await page.keyboard.press("Enter");
+      } else if (who === "ball") {
+        // A ramp from the ground to the top of whatever is in the way.
+        await page.waitForFunction(() => (window as any).trip.session.world.problem?.phase === "back", undefined, { timeout: 15_000 }).catch(() => {});
+        const [x, edge, top, G] = await page.evaluate(() => { const w = (window as any).trip.session.world, o = w.problem.prop, s = Math.sign(o.x - w.hero.x), e = o.x - s * o.w / 2; return [e - s * 280, e, w.G - o.h - 3, w.G]; });
+        await draw([["Ink", through([Math.max(20, Math.min(980, x)), G], [edge, top])]]);
+      } else await draw(things[(n - 1 - Math.floor(n / 3)) % things.length][1]);
+      const asked = Date.now();
+      while (Date.now() < asked + 25_000 && !(await page.evaluate(() => ["react", "pass"].includes((window as any).trip.session.world.answer?.phase) || !!(window as any).trip.session.world.problem?.solved))) await page.waitForTimeout(150);
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: join(out, `game-${n}-solving.png`) });
+      await page.waitForTimeout(6000);
+      idle = Date.now();
+    } else if (!problem && Date.now() > idle + 25_000) {
+      await page.getByRole("textbox").fill(["what is in there?", "I want a snail that follows us", "keep going"][said++ % 3]);
+      await page.keyboard.press("Enter");
+      idle = Date.now();
+    }
+    const tag = page.getByRole("button", { name: "No", exact: true });
+    if (await tag.isVisible()) await tag.click();
+    await page.waitForTimeout(250);
+  }
+  await page.screenshot({ path: join(out, "end.png") });
+  console.log(`problems met ${n}, page errors ${JSON.stringify(errors)}`);
+}
+if (mode === "ways") {
+  // Draws a door, and then holds the magnifying glass over something. Does the agent go there?
+  const ways = () => page.evaluate(() => (window as any).trip.session.world.pages.map((p: any) => p.link?.way ?? "turn"));
+  const reached = async (way: string, from: number) => {
+    const asked = Date.now();
+    while (Date.now() < asked + 40_000 && !(await ways()).slice(1).includes(way)) await page.waitForTimeout(200);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: join(out, `${way}-opening.png`) });
+    await page.waitForTimeout(3500);
+    await page.screenshot({ path: join(out, `${way}-there.png`) });
+    console.log(`${way}: ${(await ways()).slice(1).includes(way) ? `opened after ${((Date.now() - asked) / 1000 - 4).toFixed(1)} s` : "NOT used"}; ${(await ways()).join(", ")}, ${from} pages before`);
+  };
+  let pages = (await ways()).length;
+  const x = 720, y = 540;
+  await draw([["Red", through([x, y], [x, y - 140], [x + 80, y - 140], [x + 80, y], [x, y])], ["Ink", through([x + 62, y - 70], [x + 68, y - 66], [x + 62, y - 62], [x + 62, y - 70])]]);
+  await reached("door", pages);
+  await page.waitForTimeout(6000);
+  pages = (await ways()).length;
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Tools" }).click();
+  await page.getByRole("button", { name: "Look closer" }).click();
+  const [cx, cy] = await page.evaluate(() => { const w = (window as any).trip.session.world, h = w.hero; return [h.x, h.y - h.h * h.k * 0.75]; });
+  const loop = Array.from({ length: 25 }, (_, i): [number, number] => [cx + Math.cos((i / 24) * 6.2832) * 42, cy + Math.sin((i / 24) * 6.2832) * 42]);
+  await page.mouse.move(...loop[0]);
+  await page.mouse.down();
+  for (const q of loop) await page.mouse.move(...q);
+  await page.mouse.up();
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: join(out, "lens.png") });
+  await reached("zoom_in", pages);
+  console.log(`page errors ${JSON.stringify(errors)}`);
+}
 if (mode === "book") {
   // Turns pages in every way: by words, by hand to an empty one, back and forth. Then plays on and reads the book.
   const say = async (text: string) => { await page.getByRole("textbox").fill(text); await page.keyboard.press("Enter"); };
@@ -168,10 +245,11 @@ for (const e of log()) {
   if (e.kind === "move") lines.push(`${t}  HUMAN ${e.move.kind} ${JSON.stringify(e.move.detail)}`);
   if (e.kind === "rehearsal") lines.push(`${t}      backstage: ${e.id} "${e.pitch}" ${e.problem ? `REJECTED ${e.problem}` : "works"}`);
   if (e.kind === "event" && /^proposal_(offered|accepted|refused|ignored|broke|undone)$/.test(e.event.type)) lines.push(`${t}      ${e.event.type} ${e.event.id} ${e.event.pitch ?? ""} ${e.event.error ?? ""}`);
+  if (e.kind === "event" && /^(problem_|answer_)/.test(e.event.type)) lines.push(`${t}      ${e.event.type} ${JSON.stringify(e.event)}`);
   if (e.kind === "look") lines.push(`${t}    look ${e.view}`);
   if (e.kind === "say") lines.push(`${t}  AGENT "${e.line}"${e.delayMs ? ` (${(e.delayMs / 1000).toFixed(1)} s)` : ""}`);
   if (e.kind === "story") lines.push(`${t}    remembers ${e.add.map((f: { kind: string; text: string }) => `${f.kind}: ${f.text}`).join(" | ")}`);
-  if (e.kind === "input" && e.author === "agent" && e.input.type !== "say") lines.push(`${t}    does ${JSON.stringify(e.input).slice(0, 170)}`);
+  if (e.kind === "input" && e.author === "agent" && e.input.type !== "say") lines.push(`${t}    does ${JSON.stringify(e.input).replace(/"(strokes|backdrop)":\[.*?\]\]\}\],?/, "").slice(0, 420)}`);
 
 }
 // Rules a script can check. Whether it is funny takes a person.

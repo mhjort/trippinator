@@ -3,6 +3,7 @@ import "@fontsource/patrick-hand/latin-ext.css";
 import { createRoot } from "react-dom/client";
 import { createSandbox } from "../sandbox/index.ts";
 import { App } from "./App.tsx";
+import "./fonts.css";
 import "./style.css";
 import { Trip } from "./trip.ts";
 

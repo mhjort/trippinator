@@ -1,0 +1,12 @@
+{
+  "name": "trippinator",
+  "owner": { "name": "Markus Hjort" },
+  "metadata": { "description": "Hallucinate responsibly." },
+  "plugins": [
+    {
+      "name": "trip",
+      "source": "./",
+      "description": "Draw a character in the browser. Your agent brings it to life, and you take turns making the story stranger."
+    }
+  ]
+}
