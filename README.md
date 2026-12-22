@@ -2,6 +2,14 @@
 
 *Hallucinate responsibly.* A Claude Code plugin for playing with an agent instead of assigning it work. See [PLAN.md](PLAN.md) and [docs/decisions.md](docs/decisions.md).
 
+## Watch
+
+Three stories, played live. The human side is a script, the agent's words are its own, and nothing is cut. There is no sound.
+
+- [The cat who never paid](videos/cat.mp4) (2:27)
+- [The boat that was afraid of water](videos/boat.mp4) (1:20)
+- [The monster who wanted to be invited](videos/monster.mp4), with a cake that is taken back (1:51)
+
 ## Start
 
 Copy this, and paste it into [Claude Code](https://claude.com/claude-code). It installs trippinator, and then you play.

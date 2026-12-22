@@ -26,7 +26,7 @@ const things: Record<string, Stroke[]> = {
   flower: [o(700, 300, 20), l([700, 320], [700, 400]), l([700, 360], [725, 345])], house: [l([700, 400], [700, 330], [800, 330], [800, 400], [700, 400]), l([690, 330], [750, 280], [810, 330], [690, 330]), l([740, 400], [740, 360], [765, 360], [765, 400])],
 };
 
-function trip(opts: { W?: number; page?: boolean; lively?: boolean } = {}) {
+function trip(opts: { W?: number; page?: boolean; lively?: boolean; company?: boolean } = {}) {
   const entries: Entry[] = [], events: Record<string, unknown>[] = [];
   const session = new Session("t", { seed: 5, W: opts.W ?? 1000, H: 700, agent: true }, (e) => {
     entries.push(JSON.parse(JSON.stringify(e)));
@@ -40,7 +40,7 @@ function trip(opts: { W?: number; page?: boolean; lively?: boolean } = {}) {
   };
   const put = (...inputs: Input[]) => inputs.forEach((i) => session.input(i));
   const add = (ss: Stroke[]) => { put(...ss.flatMap(draw), { type: "done" }); return w.props.at(-1)!; };
-  put(...drawings.stickFigure.flatMap(draw), { type: "go", roll: true, forms: true, lively: opts.lively ?? true });
+  put(...drawings.stickFigure.flatMap(draw), { type: "go", roll: true, forms: true, lively: opts.lively ?? true, company: opts.company ?? true });
   until(() => false, 3);
   if (opts.page) put({ type: "page", text: "A place.", scene: { mood: "sea", sun: true, backdrop: [], hero: { at: 25, size: 0.7, doing: "walk" } } });
   until(() => false, 1.5);
@@ -158,4 +158,38 @@ test("living things replay exactly, and are alive in the origin", () => {
   const again = replay(entries);
   assert.deepEqual(JSON.parse(JSON.stringify(again.entries)), entries);
   assert.deepEqual(again.session.world.props.map((o) => [o.x, o.y]), w.props.map((o) => [o.x, o.y]));
+});
+
+test("friends come along through doors and when the page is turned, with their numbers, and stay behind when they should", () => {
+  const next = (more: object = {}): Input => ({ type: "page", text: "On.", scene: { mood: "cave", sun: false, backdrop: [], hero: { at: 50, size: 0.6, doing: "walk" } }, ...more }) as Input;
+  const { session, w, entries, until, put, add } = trip(), c = add(car), gate = add(things.door);
+  add(things.ladder);
+  put(next({ way: "door", thing: gate.id }));
+  assert(until(() => w.at === 1, 12) < 10);
+  const there = w.props.find((o) => o.id === c.id)!;
+  assert.deepEqual([there.body!.form, w.props.filter((o) => o.body).length, Math.abs(there.w / c.w - 0.6) < 0.1], ["car", 1, true]);
+  assert.equal(w.props.length, 2, "the car and the other side of the door; the ladder stays");
+  until(() => false, 6);
+  assert(there.body!.way! > 40 && there.x > 0 && there.x < w.W);
+  const fresh = add(things.ladder);
+  assert(new Set(w.props.map((o) => o.id)).size === w.props.length && fresh.id > gate.id, "numbers stay unique");
+  put({ type: "origin" });
+  until(() => !w.origin, 40);
+  assert(w.props.some((o) => o.body?.form === "car"));
+  put(next());
+  until(() => false, 1);
+  assert.equal(w.props.filter((o) => o.body).length, 1);
+  put(next({ alone: true }));
+  until(() => false, 1);
+  assert.equal(w.props.length, 0);
+  put({ type: "leaf", to: 0 });
+  until(() => false, 1);
+  assert(w.props.some((o) => o.id === c.id && o.body), "it is on its old page, too");
+  session.mark();
+  assert.deepEqual(JSON.parse(JSON.stringify(replay(entries).entries)), entries);
+  const old = trip({ company: false });
+  old.add(car);
+  old.put(next());
+  old.until(() => false, 1);
+  assert.equal(old.w.props.length, 0, "old logs replay as they were");
 });

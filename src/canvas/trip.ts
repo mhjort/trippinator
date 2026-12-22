@@ -32,6 +32,9 @@ export interface Tool {
 /** How long the world waits for one more stroke, and for one after a new colour or tool was picked, in ms. */
 const REST = 1100, REST_AFTER_TOOL = 2500;
 
+/** A move of the person that can be taken back: the place in the log just before it. */
+interface Mark { at: number; what: string; kind: Input["type"] }
+
 /** Runs the world on this page: clock, canvas, pen and connection. React only shows `view`. */
 export class Trip {
   readonly session: Session;
@@ -43,8 +46,11 @@ export class Trip {
   private restUntil = 0;
 
   /** Places in the log just before each move of the person, and the versions that were left. */
-  private marks: { at: number; what: string; kind: Input["type"] }[] = [];
-  private left: { tip: number; mark: { at: number; what: string; kind: Input["type"] } }[] = [];
+  private marks: Mark[] = [];
+  private left: { tip: number; mark: Mark }[] = [];
+  /** Every move ever made, also in other versions, and where those versions end. */
+  private allMarks: Mark[] = [];
+  private tips: number[] = [];
   /** What happened since, on its way back. */
   private film: { frames: OffscreenCanvas[]; since: number; long: number } | null = null;
   private sandbox: Sandbox;
@@ -79,7 +85,7 @@ export class Trip {
     // A tap, or an eraser or a fill that missed, is no move to take back.
     if (author === "human" && this.marks.at(-1)?.kind === input.type.replace("up", "down")) {
       const w = this.session.world, missed = input.type === "up" || input.type === "fill" || (input.type === "rub" && input.phase === "tap");
-      if (missed && w.mode === "live" && !w.touchedUp) this.marks.pop();
+      if (missed && w.mode === "live" && !w.touchedUp) this.forget();
     }
     this.refresh();
   };
@@ -95,19 +101,25 @@ export class Trip {
       : i.type === "leaf" && i.to >= w.pages.length ? "a new page" : null;
     if (!what) return;
     // An eraser that hit nothing the last time.
-    if (this.marks.at(-1)?.kind === "rub" && !this.rubbed) this.marks.pop();
+    if (this.marks.at(-1)?.kind === "rub" && !this.rubbed) this.forget();
     this.rubbed = false;
     this.marks.push({ at: this.session.mark(), what, kind: i.type });
+    this.allMarks.push(this.marks.at(-1)!);
     this.left = [];
   }
   private rubbed = false;
+  /** The last move was none. */
+  private forget() {
+    const mark = this.marks.pop();
+    this.allMarks = this.allMarks.filter((m) => m !== mark);
+  }
 
   /** Undo: line by line while the character is drawn, and move by move afterwards. */
   undo = () => {
     const w = this.session.world;
     if (w.mode === "origin" || w.current || this.drawingNow) return;
     if (w.mode === "draw" && w.canUndo) return this.input({ type: "undo" });
-    if (this.marks.at(-1)?.kind === "rub" && !this.rubbed) this.marks.pop();
+    if (this.marks.at(-1)?.kind === "rub" && !this.rubbed) this.forget();
     const mark = this.marks.pop();
     this.rubbed = true;
     if (!mark) return;
@@ -125,18 +137,45 @@ export class Trip {
     this.jump(back.tip, back.mark.what, false, back.mark.at, back.tip);
   };
 
-  private jump(to: number, what: string, back: boolean, first: number, last: number) {
+  private jump(to: number, what: string, back: boolean, first: number | null, last: number) {
     const { session } = this, { W, H, calm } = session.world, dark = media("color-scheme: dark").matches;
-    if (!calm) this.shoot(first, last, back);
+    if (!calm && first !== null) this.shoot(first, last, back);
     session.goTo(to, (now, then) => {
       const [a, b] = [now, then].map((w) => w.pages.flatMap((_, n) => w.seen(n).props.map((o) => o.id)));
       return { back, what, things: back ? a.filter((id) => !b.includes(id)) : b.filter((id) => !a.includes(id)), page: then.at + 1, problem: then.problem && !then.problem.solved ? then.problem.text : null };
     });
     this.restUntil = 0;
+    // Another version is one in which the person did something that they did in no other. The newest of equal ones counts.
+    const { entries } = session, ends = [...new Set(entries.flatMap((e, i) => (e.kind === "rewind" ? [entries[i - 1].n] : [])))];
+    const all = [...ends, session.n - 1].map((n) => ({ n, did: new Set(path(entries, n).flatMap((e) => (e.kind === "input" && e.author === "human" ? [e.n] : []))) }));
+    this.tips = ends.filter((_, i) => !all.some((v, j) => j !== i && [...all[i].did].every((n) => v.did.has(n)) && (j > i || v.did.size > all[i].did.size)));
     // The window and the light are as they are now.
     if (session.world.W !== W || session.world.H !== H) this.input({ type: "resize", W, H }, "canvas");
     this.input({ type: "theme", dark }, "canvas");
   }
+
+  /** The versions of the story that were left, each with its last picture and line. */
+  async versions() {
+    return Promise.all(this.tips.map(async (tip) => {
+      const w = replay(path(this.session.entries, tip), () => {}, this.sandbox).session.world, wide = 480, high = Math.round((wide * w.H) / w.W);
+      const png = await toPng([wide, high], (g) => { g.scale(wide / w.W, wide / w.W); drawWorld(g, w); });
+      const line = w.pages.flatMap((p) => p.lines).findLast((l) => l.who === "agent")?.text ?? w.caption.title;
+      w.close();
+      return { tip, picture: `data:image/png;base64,${png}`, line, page: w.at + 1 };
+    }));
+  }
+  /** Goes on in another version. The one that is open now is kept as well. */
+  openVersion = (tip: number) => {
+    const w = this.session.world;
+    if (w.mode === "origin" || w.current || this.drawingNow) return;
+    this.session.mark();
+    this.left = [];
+    const way = new Set(path(this.session.entries, tip).map((e) => e.n));
+    // The move itself comes right after its mark.
+    this.marks = this.allMarks.filter((m) => way.has(m.at + 1));
+    this.jump(tip, "another version of the story", false, null, tip);
+    rustle(true);
+  };
 
   /** Pictures of what happened between two places in the log, to run them backwards or forwards. */
   private shoot(first: number, last: number, back: boolean) {
@@ -202,7 +241,7 @@ export class Trip {
       drawing: !!w.current, empty: !w.strokes.length,
       canUndo: (w.mode === "draw" && w.canUndo) || this.marks.length > 0, canRedo: (w.mode === "draw" && w.canRedo) || this.left.length > 0,
       last: w.mode === "draw" && w.canUndo ? null : (this.marks.at(-1)?.what ?? null),
-      page: w.at, pages: w.pages.length, turning: w.turn ? (between(w.pages, w.turn.from, w.at)?.link.way ?? "turn") : null, name: w.name, font: LOOKS[w.style].font,
+      versions: this.tips.length, page: w.at, pages: w.pages.length, turning: w.turn ? (between(w.pages, w.turn.from, w.at)?.link.way ?? "turn") : null, name: w.name, font: LOOKS[w.style].font,
     };
   }
   private refresh() {

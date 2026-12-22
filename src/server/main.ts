@@ -431,7 +431,7 @@ mcp.registerTool(
   {
     _meta,
     description:
-      "Turn to a new page of the storybook, with a place that you draw. The character comes along; the objects and ideas of the old page stay there. " +
+      "Turn to a new page of the storybook, with a place that you draw. The character comes along, and up to three who live or have joined it, with the same numbers. Objects and ideas of the old page stay there. " +
       "With here, draw the place on the page that is open, for example after the human turned to an empty one.",
     inputSchema: z.strictObject({
       text: line.describe("The first line of the page, under 15 words. It is shown like say."),
@@ -453,6 +453,7 @@ mcp.registerTool(
         })
         .prefault({}),
       bring: z.array(z.string()).default([]).describe("What is switched on and comes along, such as p6 or hat."),
+      alone: z.boolean().default(false).describe("The friends stay behind. Through zoom_in and zoom_out it always goes alone."),
       here: z.boolean().default(false),
       way: z.enum(WAYS).default("turn").describe(
         "How the story gets there. turn: the page is turned. door: the character goes into a thing (a door, a hole, a mouth), and the page opens inside it. " +
@@ -466,11 +467,11 @@ mcp.registerTool(
       wish,
     }),
   },
-  async ({ text: words, move_id, mood, backdrop, sun, character, bring, here, wish, style, physics, way, thing, spot }) => {
+  async ({ text: words, move_id, mood, backdrop, sun, character, bring, alone, here, wish, style, physics, way, thing, spot }) => {
     if (way === "door" && !here && thing === undefined) return text("Not turned: a door needs the number of a thing. look shows them. Drop a door with act first if there is none.");
     const start = move_id === undefined ? undefined : sentAt.get(move_id);
     const strokes = backdrop.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, s: s.width, p: pointsOf(s) }));
-    doOnPage({ type: "page", text: words, scene: { mood, sun, backdrop: strokes, hero: character }, bring, here, style, physics, ...(way !== "turn" && !here && { way, thing, spot }) }, ...fulfil(wish));
+    doOnPage({ type: "page", text: words, scene: { mood, sun, backdrop: strokes, hero: character }, bring, ...(alone && { alone }), here, style, physics, ...(way !== "turn" && !here && { way, thing, spot }) }, ...fulfil(wish));
     record({ kind: "say", author: "agent", id: move_id, line: words, page: true, ...(start && { delayMs: Date.now() - start }) });
     return text(here ? "drawn" : way === "door" ? "it is on its way to the door" : "turned");
   },

@@ -2,6 +2,7 @@
 # Plays live sessions side by side, one per character. Uses tmux, Chrome and your Claude quota.
 # TRIP_MODE=long plays three-minute sessions, TRIP_MODE=ask makes plain requests,
 # TRIP_MODE=ideas answers proposals. TRIP_MODEL picks another model.
+# TRIP_PLAYER=story.ts plays stories to make videos of: cat, boat, monster.
 # Usage: evals/run.sh <output folder inside a trusted project> [character ...]
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd); mkdir -p "$1"; out=$(cd "$1" && pwd); shift
@@ -21,7 +22,7 @@ one() {
   tmux -L $socket send-keys -t "$who" -l "/trip:start monitor"; sleep 1.5; tmux -L $socket send-keys -t "$who" Enter
   for _ in $(seq 40); do [ -f "$dir/.trip/current.json" ] && break; sleep 1; done
   sleep 4
-  node "$root/evals/play.ts" "$dir" "$who" ${TRIP_MODE:-} > "$dir/play.log" 2>&1
+  node "$root/evals/${TRIP_PLAYER:-play.ts}" "$dir" "$who" ${TRIP_MODE:-} > "$dir/play.log" 2>&1
   tmux -L $socket capture-pane -p -S -200 -t "$who" | sed -E 's/token=[0-9a-f]+/token=…/' > "$dir/terminal.txt"
 }
 tmux -L $socket new-session -d -s hold "sleep 3000"

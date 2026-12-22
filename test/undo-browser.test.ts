@@ -86,6 +86,20 @@ test("take a move back, try another way, and bring the first one back", { timeou
     await pen([[700, 300], [700, 200], [760, 200]]);
     assert.match(await call("wait_for_move"), /id=6 kind=object_drawn strokes=1/);
     assert.equal(await redo.count(), 0);
+    // The version with the hill is still there, and so is this one afterwards.
+    const more = async () => { await page.getByRole("button", { name: "More" }).click(); await page.getByRole("button", { name: "What else happened (1)" }).click(); await page.getByRole("dialog", { name: "Other versions" }).waitFor(); await page.waitForTimeout(200); };
+    await more();
+    if (shots) await page.screenshot({ path: join(shots, "undo-3-versions.png") });
+    await page.getByRole("button", { name: /The hill is back/ }).click();
+    await page.waitForTimeout(500);
+    assert.equal((await world()).pages, 2);
+    assert.match(await call("wait_for_move"), /kind=human_brought_back what="another version of the story"/);
+    await more();
+    await page.locator(".versions button").click();
+    await page.waitForTimeout(500);
+    const again = await world();
+    assert.deepEqual([again.pages, again.things, again.marks], [1, 2, 2]);
+    assert.match(await call("wait_for_move"), /kind=human_brought_back/);
     // The birth, too.
     await undo.click();
     await page.waitForTimeout(1200);

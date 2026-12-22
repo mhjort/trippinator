@@ -104,6 +104,32 @@ function Strip({ tool, change, open, setOpen, trip }: StripProps) {
   );
 }
 
+type Others = Awaited<ReturnType<Trip["versions"]>>;
+
+/** The versions of the story that were left with undo. */
+function Versions({ all, onPick, onClose }: { all: Others; onPick: (tip: number) => void; onClose: () => void }) {
+  const box = useRef<HTMLDialogElement>(null);
+  useEffect(() => box.current!.showModal(), []);
+  return (
+    <dialog ref={box} className="book" onClose={onClose} aria-label="Other versions">
+      <menu>
+        <button className="strong" onClick={() => box.current!.close()}>Close</button>
+      </menu>
+      <section className="story">
+        <h1>What else happened</h1>
+        <div className="versions">
+          {all.map(({ tip, picture, line, page }) => (
+            <button key={tip} onClick={() => (box.current!.close(), onPick(tip))}>
+              <img src={picture} alt={`Page ${page}`} />
+              {line}
+            </button>
+          ))}
+        </div>
+      </section>
+    </dialog>
+  );
+}
+
 type Leaves = Awaited<ReturnType<Trip["book"]>>;
 
 /** The whole story to read, print or keep. */
@@ -153,7 +179,7 @@ export function App({ trip }: { trip: Trip }) {
   const view = useSyncExternalStore(trip.subscribe, trip.snapshot);
   const { mode, caption, tip } = view;
   const [tool, setTool] = useState<Tool>({ kind: "pen", colour: 0, size: 1, smooth: false, mirror: false });
-  const [open, setOpen] = useState(roomy), [more, setMore] = useState(false), [book, setBook] = useState<Leaves | null>(null);
+  const [open, setOpen] = useState(roomy), [more, setMore] = useState(false), [book, setBook] = useState<Leaves | null>(null), [others, setOthers] = useState<Others | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null), held = useRef(tool);
   held.current = tool;
   /** Picking a colour while erasing means that you want to draw again. */
@@ -237,17 +263,19 @@ export function App({ trip }: { trip: Trip }) {
           </button>
         </>
       )}
+      {others && <Versions all={others} onPick={trip.openVersion} onClose={() => setOthers(null)} />}
       {book && <Book name={view.name} pages={book} onClose={() => setBook(null)} />}
       <nav>
         {mode !== "origin" && <Talk onSay={(text) => trip.input({ type: "talk", text })} />}
         {mode === "draw" && (
-          <button className="strong" disabled={view.empty} onClick={() => trip.input({ type: "go", roll: true, forms: true, lively: true, acts: true })}>Bring it to life</button>
+          <button className="strong" disabled={view.empty} onClick={() => trip.input({ type: "go", roll: true, forms: true, lively: true, acts: true, company: true })}>Bring it to life</button>
         )}
         {mode !== "draw" && (
           <div className="more">
             {more && (
               <div role="group" aria-label="More">
                 {mode === "live" && <button onClick={pick(async () => setBook(await trip.book()))}>Read the book</button>}
+                {view.versions > 0 && mode === "live" && <button onClick={pick(async () => setOthers(await trip.versions()))}>What else happened ({view.versions})</button>}
                 {mode === "live" && <button onClick={pick(() => trip.input({ type: "origin" }))}>Watch its origin</button>}
                 <hr />
                 <button onClick={pick(() => trip.input({ type: "fresh" }))}>Start over</button>

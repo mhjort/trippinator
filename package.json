@@ -12,6 +12,7 @@
     "test": "npm run -s smoke && node --test test/*.test.ts",
     "dev": "vite",
     "replay": "node scripts/replay.ts",
+    "record": "node scripts/record.ts",
     "licences": "node scripts/licences.mjs"
   },
   "dependencies": {

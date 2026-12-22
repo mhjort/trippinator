@@ -71,6 +71,8 @@ hr { width: 100%; margin: 0; border: 0; border-top: 2px dashed var(--ink); opaci
 .book img { display: block; width: 100%; border: 3px solid var(--ink); border-radius: 14px 18px 13px 20px; }
 .book p { display: block; overflow: visible; max-width: none; margin: 8px 4px; text-align: left; }
 .book .first { font-size: 30px; line-height: 1.15; margin-top: 14px; }
+.versions { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 16px; }
+.versions button { height: auto; padding: 8px 8px 12px; display: grid; gap: 8px; text-align: center; line-height: 1.2; white-space: normal; }
 .book .human { opacity: .65; font-style: italic; }
 @media print {
   html, body { height: auto; overflow: visible; background: none; }

@@ -269,9 +269,11 @@ export function drawHero(g: Pen, w: World, h: Hero) {
   if (live && h.form === "car" && !h.air && (h.v ?? 0) > 60) drawExhaust(g, w, h);
 }
 
+/** How deep a ship lies in the water. A face on the hull stays dry. */
+const depth = (h: Hero) => h.h * h.k * 0.06 + 7;
 /** A ship brings its own piece of sea. */
 function drawWater(g: Pen, w: World, h: Hero) {
-  const half = (h.w * h.k) / 2 + 46, deep = h.h * h.k * 0.1 + 8;
+  const half = (h.w * h.k) / 2 + 46, deep = depth(h);
   const wave = (y: number, high: number, speed: number, narrow: number) =>
     Array.from({ length: 33 }, (_, i): Point => {
       const u = i / 16 - 1, x = h.x + u * (half - narrow);
@@ -495,7 +497,8 @@ function drawLabels(g: Pen, w: World) {
     g.font = fontOf(w.style, 24);
     g.textAlign = "center";
     g.fillStyle = palette(w).ink;
-    g.fillText(w.name, h.x, w.G + 34);
+    // Below the water, where one can read it.
+    g.fillText(w.name, h.x, w.G + 34 + (h.form === "ship" ? depth(h) : 0));
   }
   const e = w.emote;
   if (e) {

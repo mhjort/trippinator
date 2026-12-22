@@ -50,7 +50,8 @@ export class Session {
   readonly entries: Entry[] = [];
   readonly run: string;
   tick = 0;
-  private n = 0;
+  /** Number of the next entry. */
+  n = 0;
   private write: (entry: Entry) => void;
   private options: Options;
   private sandbox: Sandbox | null;

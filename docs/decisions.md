@@ -278,4 +278,11 @@ The drawing may be a person, an animal, a car, a ship, something that flies, a s
 - **The agent's memory goes back too**: the facts of the story, and which ideas were on stage. What the person refused stays refused, because that is their taste.
 - **The agent may be in the middle of something.** Until it has answered `human_took_back`, the server turns away everything that would change the page and says why. Otherwise a page for a drawing that never was would open ten seconds later.
 - The engine is exact, the agent is not. The instructions ask it to go another way the next time, because that is why somebody undoes.
-- After a new move, redo is gone from the strip, though the version is still in the log.
+- After a new move, redo is gone from the strip. The version is then in the menu, under "What else happened", with its last picture. Going there keeps the one that was open.
+
+## 20. Company, and videos
+
+- **Friends come along.** Up to three who live or have joined the character come to the new page, through a door or when the page is turned, with the same numbers. They stay on the old page as well, as the character does. The agent can leave them behind with `alone`. Through a magnifying glass the character goes by itself. Old logs have no `company`, so they replay as before.
+- **Videos are made from the log** (`npm run record -- <events.jsonl> <video.mp4>`): the story is played again in Chrome, frame by frame, and ffmpeg packs it. So any session can become a video afterwards, in 1080p and without a dropped frame. Lines that took no time in the log are drawn at the speed of a hand, and words are typed. There is no sound yet.
+- `evals/story.ts` plays three stories live, for `videos/`. The human side is a script; every word of the agent is its own, and nothing is cut.
+- Videos are in Git LFS. `.lfsconfig` leaves them out when somebody clones the repository, because installing the plugin is a clone.

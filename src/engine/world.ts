@@ -29,7 +29,7 @@ export type Input =
   | { type: "undo" }
   | { type: "redo" }
   /** `roll`: a round character is a ball. Older logs do not have it. */
-  | { type: "go"; roll?: boolean; forms?: boolean; lively?: boolean; acts?: boolean }
+  | { type: "go"; roll?: boolean; forms?: boolean; lively?: boolean; acts?: boolean; company?: boolean }
   /** The person has finished drawing: no need to wait for one more stroke. */
   | { type: "done" }
   /** What the drawing is: a car, a ship, a bird. */
@@ -67,7 +67,7 @@ export type Input =
   | { type: "resize_hero"; size: number }
   | { type: "goal"; text: string }
   /** Turns to a new page, or with `here` draws the scene on the open one. `bring`: ideas that come along. */
-  | { type: "page"; text: string; scene: Omit<Scene, "since">; bring?: string[]; here?: boolean; style?: Style; physics?: boolean; way?: Way; thing?: number; spot?: { at: number[]; size: number } }
+  | { type: "page"; text: string; scene: Omit<Scene, "since">; bring?: string[]; alone?: boolean; here?: boolean; style?: Style; physics?: boolean; way?: Way; thing?: number; spot?: { at: number[]; size: number } }
   /** Something was circled with the magnifying glass. */
   | { type: "peek"; p: Point[] }
   | { type: "style"; style: Style }
@@ -297,6 +297,8 @@ export class World {
   carried: { thing: Prop; until: number } | null = null;
   /** Does it stop by itself, too? Not in old logs. Then: not before this time, and when it next takes a rest. */
   acts = false;
+  /** Do friends come along to a new page? Not in old logs. */
+  private company = false;
   breathe = 0;
   restAt = 0;
   /** Do things that are drawn later come alive, too? Not in old logs. */
@@ -391,6 +393,7 @@ export class World {
         this.go();
         this.lively = !!i.lively;
         this.acts = !!i.acts;
+        this.company = !!i.company;
         this.breathe = this.T + 4;
         this.restAt = 0;
         if (i.roll && this.hero && isRound(this.hero)) this.physics = true;
@@ -533,6 +536,24 @@ export class World {
     this.leaving = null;
   }
   /** It has gone through the door, or the door is no more. */
+  /** Whoever lives, or has joined, goes where the character goes. Through a magnifying glass it goes alone. */
+  private friends({ alone }: { alone?: boolean }, way: string) {
+    if (!this.company || alone || (way !== "turn" && way !== "door")) return [];
+    const open = this.problem && !this.problem.solved ? this.problem.prop : null;
+    return this.props.filter((o) => (o.body || o.follows) && o !== open && !o.owner && !o.treasure).slice(-3);
+  }
+  /** They stay on the page they come from as well, as the character does, and keep their numbers. */
+  private arrive(friends: Prop[], k: number) {
+    const h = this.hero!;
+    friends.forEach((o, i) => {
+      const wide = o.w * k, x = Math.max(wide / 2 + 8, Math.min(this.W - wide / 2 - 8, h.x - h.face * ((h.w * h.k + wide) / 2 + 20 + i * 60)));
+      const ss = o.ss.map((s) => ({ ...s, p: s.p.map((q): Point => [x + q[0] * k, this.G + q[1] * k]) })), from: Drawn = { ss, pan: 0, by: o.by, form: o.body?.form };
+      const c = Object.assign(this.addProp(ss), { id: o.id, x, y: this.G, vy: 0, by: o.by, from, follows: o.follows, free: o.free, met: true });
+      this.things--; // it has its old number
+      this.drawn.push(from);
+      if (o.body) this.enliven(c, o.body.form!);
+    });
+  }
   leave() {
     if (this.leaving) this.openPage(this.leaving.page);
   }
@@ -662,6 +683,7 @@ export class World {
       if (scene.hero.doing === "walk") this.hero!.act = act;
     } else {
       if (this.pages.length >= MOST_PAGES) return;
+      const friends = this.friends(page, link?.way ?? "turn"), was = this.hero!.goal;
       const along = this.ideas.filter((p) => bring.includes(p.id) && this.on.has(p.id));
       this.pages.push({ scene: drawn, lines: [], kept: null, ...(link && { link: { page: this.at, ...link } }) });
       this.goTo(this.pages.length - 1);
@@ -672,6 +694,7 @@ export class World {
         const k = scene.hero.size, o = this.addProp(door.ss.map((s) => ({ ...s, p: s.p.map((q): Point => [q[0] * k, q[1] * k]) })));
         Object.assign(o, { x: this.hero!.x, y: this.G, vy: 0, free: true, by: "agent" });
       }
+      if (!this.away) this.arrive(friends, this.hero!.goal / was);
       for (const p of along) {
         if (p instanceof ScriptIdea) this.ideas.push(p.copy());
         this.accepted.push(p.id);

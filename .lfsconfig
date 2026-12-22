@@ -1,0 +1,3 @@
+# Whoever installs the plugin clones this repository and does not need the videos. To get them: git lfs pull --exclude=""
+[lfs]
+	fetchexclude = videos
