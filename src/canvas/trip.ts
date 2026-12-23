@@ -2,6 +2,7 @@ import type { Point } from "../engine/geometry.ts";
 import { drawPicture, pictureSize, summary, type View } from "../engine/picture.ts";
 import { drawPage, drawStrokes, drawWorld, palette, seenStroke } from "../engine/render.ts";
 import { pageAt } from "../engine/depth.ts";
+import { stage } from "../engine/pace.ts";
 import { between } from "../engine/gate.ts";
 import { LOOKS } from "../engine/styles.ts";
 import { path, replay, Session, STEP } from "../engine/session.ts";
@@ -47,6 +48,7 @@ export class Trip {
   private link = new Link({ do: (input) => this.input(input, "agent"), look: (want) => ("view" in want ? this.picture(want.view) : this.paint(want.tapes, want.size)),
     film: (premiere) => { this.premiere = this.lastFilm = premiere; this.setFilming(null); },
     noFilm: () => this.setFilming("failed"),
+    stage: () => stage(this.session.world),
     sheet: async ({ film, entries }) => {
       const across = 3, wide = 512, rows = Math.ceil(film.scenes.length / across);
       await document.fonts.ready;

@@ -88,11 +88,13 @@ test("draw, come alive, hear the agent, lose the connection, and replay it all",
 
     await page.getByRole("textbox", { name: "Say something" }).fill('He "hates"\\n doors');
     await page.keyboard.press("Enter");
-    assert.match(await call("wait_for_move"), /kind=human_spoke text="He \\"hates/);
+    const spoken = await call("wait_for_move");
+    assert.match(spoken, /kind=human_spoke text="He \\"hates/);
 
     // A problem that the drawn thing solves, in another art style with its own lettering.
     await call("act", { style: "ink" });
-    await call("set_problem", { problem: "The guard wants a password", line: "A guard. He has all day.", tries: ["It said please.", "It said it louder."], strokes: [{ colour: "red", filled: true, points: [[20, 100], [20, 20], [80, 20], [80, 100], [20, 100]] }] });
+    // As an answer to what was said, it comes at once and always fits.
+    await call("set_problem", { move_id: Number(/id=(\d+)/.exec(spoken)![1]), problem: "The guard wants a password", line: "A guard. He has all day.", tries: ["It said please.", "It said it louder."], strokes: [{ colour: "red", filled: true, points: [[20, 100], [20, 20], [80, 20], [80, 100], [20, 100]] }] });
     await title("A guard");
     assert.match(await page.locator("header").evaluate((e) => getComputedStyle(e).fontFamily), /Special Elite/);
     assert(await page.evaluate(() => document.fonts.check('20px "Special Elite"')), "the font comes with the page");

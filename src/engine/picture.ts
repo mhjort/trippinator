@@ -1,6 +1,7 @@
 // Still pictures and a few facts, so that an agent can see what the person drew.
 import { mod, type Stroke } from "./geometry.ts";
 import { lensSeen } from "./gate.ts";
+import { stage } from "./pace.ts";
 import { drawPage, drawStrokes, drawWorld, palette, type Pen } from "./render.ts";
 import type { Part } from "./rig.ts";
 import { frame, LOOP, PEN, type World, ZONE } from "./world.ts";
@@ -37,6 +38,7 @@ export function summary(w: World) {
     style: w.style,
     physics: w.physics,
     popped_up: w.deep,
+    ...(w.paced && { room: stage(w).room, crowded: w.crowded }),
   };
 }
 

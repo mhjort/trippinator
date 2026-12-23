@@ -1,4 +1,5 @@
 import { box, dist, inside, length, mod, type Point, seeded, type Stroke, through } from "./geometry.ts";
+import { calmFor, held, interrupted, next, pace, spoke } from "./pace.ts";
 import { beside, seenAt, sides } from "./depth.ts";
 import { apart, reached, scatter, settleIn, tread } from "./roam.ts";
 import { type Act, birth, type Hero, posed, potato } from "./hero.ts";
@@ -31,13 +32,13 @@ export type Input =
   | { type: "undo" }
   | { type: "redo" }
   /** `roll`: a round character is a ball. Older logs do not have it. */
-  | { type: "go"; roll?: boolean; forms?: boolean; lively?: boolean; acts?: boolean; company?: boolean; roams?: boolean }
+  | { type: "go"; roll?: boolean; forms?: boolean; lively?: boolean; acts?: boolean; company?: boolean; roams?: boolean; paced?: boolean }
   /** The person has finished drawing: no need to wait for one more stroke. */
   | { type: "done" }
   /** What the drawing is: a car, a ship, a bird. */
   | { type: "form"; form: Form }
   /** The character stops for something: picks it up, looks at it, talks with somebody. */
-  | { type: "interact"; how: Deed; thing?: number; lines?: Line[] }
+  | { type: "interact"; how: Deed; thing?: number; lines?: Line[]; asked?: boolean }
   /** What a thing in the world is. Null: only a thing, which stands still. */
   | { type: "enliven"; thing: number; form: Form | null }
   | { type: "physics"; on: boolean }
@@ -53,13 +54,20 @@ export type Input =
   | { type: "leaf"; to: number }
   // From the agent:
   /** `wish`: the agent promises to do what the person asked for. */
-  | { type: "say"; line: string; wish?: { id: number; what: string; where: Place; thing?: number } }
+  /** `asked`, here and below: it answers the person, so it does not wait. See pace.ts. */
+  | { type: "say"; line: string; asked?: boolean; wish?: { id: number; what: string; where: Place; thing?: number } }
   | { type: "wish_done"; id: number }
   | { type: "name"; name: string }
   | { type: "move_hero"; move: Act | "jump" | "turn" }
-  | { type: "emote"; emote: Emote }
+  | { type: "emote"; emote: Emote; asked?: boolean }
+  /** Things of the agent leave the page. */
+  | { type: "clear"; things: number[] }
+  /** The person wants a crowd on this page. */
+  | { type: "crowd"; on: boolean }
+  /** Nothing that nobody asked for happens for some seconds. */
+  | { type: "hush"; seconds: number }
   /** Points run from 0 to 100, with 100 at the ground. */
-  | { type: "drop"; strokes: Stroke[]; size: number; where: "ahead" | "behind"; count?: number; treasure?: boolean; form?: Form; depth?: "near" | "far" }
+  | { type: "drop"; strokes: Stroke[]; size: number; where: "ahead" | "behind"; count?: number; treasure?: boolean; form?: Form; depth?: "near" | "far"; asked?: boolean }
   /** Strokes are numbered from 1, as in the labelled picture. */
   | { type: "fix_rig"; changes: { stroke: number; part: Part }[] }
   /** New lines on the character. Points are percentages of the character picture. */
@@ -69,14 +77,14 @@ export type Input =
   | { type: "resize_hero"; size: number }
   | { type: "goal"; text: string }
   /** Turns to a new page, or with `here` draws the scene on the open one. `bring`: ideas that come along. */
-  | { type: "page"; text: string; scene: Omit<Scene, "since">; bring?: string[]; alone?: boolean; here?: boolean; style?: Style; physics?: boolean; deep?: boolean; way?: Way; thing?: number; spot?: { at: number[]; size: number } }
+  | { type: "page"; text: string; scene: Omit<Scene, "since">; bring?: string[]; alone?: boolean; here?: boolean; style?: Style; physics?: boolean; deep?: boolean; crowded?: boolean; asked?: boolean; way?: Way; thing?: number; spot?: { at: number[]; size: number } }
   /** Something was circled with the magnifying glass. */
   | { type: "peek"; p: Point[] }
   | { type: "style"; style: Style }
   /** The page pops up into depth, or lies flat again. */
   | { type: "deep"; on: boolean }
   /** Something is in the way. See problem.ts. */
-  | { type: "problem"; text: string; line: string; strokes: Stroke[]; size: number; tries: string[] }
+  | { type: "problem"; text: string; line: string; strokes: Stroke[]; size: number; tries: string[]; asked?: boolean }
   /** What the person's answer is, and what it does. Without a thing number, the last thing they drew. */
   | { type: "answer"; thing?: number; use: Use; outcome: Outcome; works: boolean; line: string; after: string }
   | { type: "switch"; id: string; on: boolean }
@@ -87,7 +95,7 @@ export const EMOTES = ["heart", "question", "surprise", "music", "sleep", "sweat
 export type Emote = (typeof EMOTES)[number];
 
 /** What the page, not the person, sends, plus what the agent sends. These do not count as being active. */
-const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch", "offer", "page", "problem", "answer", "wish_done", "style", "deep", "physics", "form", "enliven", "interact", "done"];
+const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch", "offer", "page", "problem", "answer", "wish_done", "style", "deep", "physics", "form", "enliven", "interact", "done", "clear", "crowd", "hush"];
 /** Seconds of silence after which the agent hears about it. After the last one it is left in peace. */
 const QUIET = [40, 120];
 
@@ -146,6 +154,11 @@ export interface Prop {
   treasure?: boolean;
   /** The proposal that made it. */
   owner?: string;
+  /** When it came, and since when it is leaving. */
+  born?: number;
+  /** The person asked for it. */
+  asked?: boolean;
+  gone?: number;
   /** It lives: its body, where it wants to be beside the character, where it was and how fast it is. See life.ts. */
   body?: Hero;
   plan?: { off: number; until: number; go: boolean; pan: number; z?: number };
@@ -193,7 +206,7 @@ export function frame(strokes: Stroke[], size: number) {
 /** What belongs to a page and stays behind when it is turned. The rest, such as the character's looks, is shared. */
 const LEAF = [
   "hero", "props", "drawn", "pan", "grow", "emote", "mood", "ideas", "on", "accepted", "refused", "nextOffer",
-  "mate", "trail", "egg", "bird", "cloud", "hopAt", "storm", "nextStorm", "problem", "answer", "style", "physics", "deep", "pop", "stroll",
+  "mate", "trail", "egg", "bird", "cloud", "hopAt", "storm", "nextStorm", "problem", "answer", "style", "physics", "deep", "pop", "stroll", "crowded", "offered", "stormed", "talked",
 ] as const;
 
 export const PEN = 6;
@@ -303,6 +316,14 @@ export class World {
   /** The page has popped up, and when it did, or when it went flat again. Null: it was always flat. See depth.ts. */
   deep = false;
   pop: number | null = null;
+  /** Does everything wait for its moment? Not in old logs. See pace.ts. */
+  paced = false;
+  pace = pace();
+  crowded = false;
+  /** What has happened by itself on this page already: ideas offered, thunder, talks. */
+  offered = 0;
+  stormed = false;
+  talked = 0;
   /** On a popped-up page one walks about in the depth, too, and nothing lands beyond the edges. Not in old logs. See roam.ts. */
   wide = false;
   /** Where the character is going there, and how far back the person is drawing. */
@@ -392,7 +413,11 @@ export class World {
 
   // ---- inputs
 
-  apply(i: Input) {
+  apply(i: Input, now = false) {
+    if (this.paced && !now) {
+      if (!NOT_HUMAN.includes(i.type) && i.type !== "down" && i.type !== "move" && i.type !== "peek") interrupted(this);
+      if (held(this, i)) return;
+    }
     if (!NOT_HUMAN.includes(i.type)) {
       this.lastActive = this.T;
       this.quietTold = 0;
@@ -414,6 +439,9 @@ export class World {
         this.acts = !!i.acts;
         this.company = !!i.company;
         this.wide = !!i.roams;
+        this.paced = !!i.paced;
+        // First somebody is born, and one looks at them.
+        this.pace.quiet = this.T + 6;
         this.breathe = this.T + 4;
         this.restAt = 0;
         if (i.roll && this.hero && isRound(this.hero)) this.physics = true;
@@ -454,6 +482,9 @@ export class World {
           if (wish?.state === "heard") Object.assign(wish, { text: what, where, thing, state: "promised", since: this.T });
         }
         return this.speak(i.line);
+      case "clear": return this.clear(i.things);
+      case "crowd": this.crowded = i.on; return;
+      case "hush": this.pace.quiet = Math.max(this.pace.quiet, this.T + i.seconds); return;
       case "style": return this.setStyle(i.style);
       case "deep": return this.setDeep(i.on);
       case "wish_done":
@@ -493,6 +524,7 @@ export class World {
   speak(line: string) {
     this.caption = { title: line, sub: "", agent: true };
     this.holdCaption = this.T + 7;
+    spoke(this, line);
     this.tell("agent", line);
     // Whatever was not promised was only talk, and has its answer now.
     for (const q of this.wishes) if (q.state === "heard") settle(this, q, "gone");
@@ -540,6 +572,20 @@ export class World {
     this.answer = { thing, use: thing ? use : "talk", outcome, works, after, phase: "fetch", since: this.T };
     this.mood = null;
     this.speak(line);
+  }
+
+  /** They shrink and are gone. What the person drew stays, and so does an open problem. */
+  private clear(things: number[]) {
+    const open = this.problem && !this.problem.solved ? this.problem.prop : null;
+    for (const o of this.props) if (things.includes(o.id) && o.by === "agent" && o !== open && o !== this.answer?.thing) o.gone ??= this.T;
+  }
+  private stepLeaving() {
+    const left = (o: Prop) => o.gone !== undefined && (this.calm || this.T - o.gone > 0.7);
+    for (const o of this.props) if (o.gone !== undefined) Object.assign(o, { free: true, k: Math.max(0.02, 1 - (this.T - o.gone) / 0.7) });
+    if (!this.props.some(left)) return;
+    this.drawn = this.drawn.filter((d) => !this.props.some((o) => left(o) && o.from === d));
+    this.props = this.props.filter((o) => !left(o));
+    if (this.goal && !this.props.some((o) => o.treasure) && this.goal.found < this.goal.total) this.goal = null;
   }
 
   cheer() {
@@ -677,6 +723,8 @@ export class World {
       this.nextOffer = 5;
       this.deep = false;
       this.pop = this.stroll = null;
+      this.crowded = this.stormed = false;
+      this.offered = this.talked = 0;
       this.place();
     }
     this.ideas.push(...waiting);
@@ -727,6 +775,7 @@ export class World {
       if (style) this.setStyle(style);
       if (physics !== undefined) this.setPhysics(physics);
       if (deep !== undefined) this.setDeep(deep);
+      if (how.crowded !== undefined) this.crowded = how.crowded;
       this.pages[this.at].scene = drawn;
       this.pan = 0;
       // Hats and followers stay on. Only the character may move.
@@ -744,6 +793,7 @@ export class World {
       if (physics !== undefined) this.setPhysics(physics);
       // First it is a page like any other.
       if (deep) this.setDeep(true, TURN + 0.4);
+      if (how.crowded) this.crowded = true;
       if (door && !this.away) {
         // The other side of the same door.
         const k = scene.hero.size, o = this.addProp(door.ss.map((s) => ({ ...s, p: s.p.map((q): Point => [q[0] * k, q[1] * k]) })));
@@ -786,7 +836,7 @@ export class World {
     }
   }
 
-  private drop({ strokes, size, where, count = 1, treasure = false, form, depth }: Extract<Input, { type: "drop" }>) {
+  private drop({ strokes, size, where, count = 1, treasure = false, form, depth, asked }: Extract<Input, { type: "drop" }>) {
     const h = this.hero;
     if (this.mode !== "live" || !h) return;
     const k = size / 100, first = h.x + h.face * this.W * (where === "ahead" ? 0.35 : -0.25);
@@ -797,6 +847,7 @@ export class World {
       const from: Drawn = { ss, pan: this.pan, treasure, by: "agent" };
       this.drawn.push(from);
       const o = Object.assign(this.addProp(ss), { treasure, from, by: "agent" as const });
+      if (asked) o.asked = true;
       if (this.wide && this.scene) this.keepIn(o, n, count);
       if (this.roams) from.z = o.z = reached(this, treasure || !!depth, depth);
       if (form && !treasure) this.enliven(o, form);
@@ -1318,6 +1369,8 @@ export class World {
       this.nextOffer = this.agent ? 0 : 1e9;
       return;
     }
+    if (this.paced && this.agent && !this.crowded && (this.offered || (this.problem && !this.problem.solved) || !calmFor(this, 2))) return;
+    this.offered++;
     if (this.agent) this.ignoreAt = this.T + 30;
     this.offer = p;
     const [x, y] = this.wide ? seenAt(this, p.anchor(this)) : p.anchor(this), pitch = p.pitch(this);
@@ -1366,6 +1419,7 @@ export class World {
     if (this.pop !== null) this.turnBodies(dt);
     if (this.wide) this.stepDepth(dt);
     this.runTimers();
+    if (this.paced) this.stepPace();
     if (this.turn && this.T - this.turn.since > TURN) this.turn = null;
     if (this.restyle && this.T - this.restyle.since > RESTYLE) this.restyle = null;
     if (this.nextPage && !this.origin && !this.current && !this.pending.length) this.openPage(this.nextPage);
@@ -1409,6 +1463,12 @@ export class World {
     this.onEvent({ type: "human_went_quiet", seconds: QUIET[this.quietTold++], ...this.unsolved });
   }
 
+  private stepPace() {
+    this.stepLeaving();
+    if (this.mode !== "live") return void (this.pace.waiting = []);
+    for (let i = next(this); i; i = next(this)) this.apply(i, true);
+  }
+
   private after(seconds: number, run: () => void) {
     this.timers.push({ at: this.T + seconds, run });
   }
@@ -1427,6 +1487,7 @@ export class World {
       x: this.wrapX(b.cx + offset), y: Math.min(b.b, this.G - 1),
       w: b.w + PEN, h: b.h + PEN, vy: 1, sq: 0,
     };
+    if (this.paced) prop.born = this.T;
     if (this.roams) prop.z = (this.hero?.z ?? 0) - 30;
     this.props.push(prop);
     return prop;
@@ -1462,6 +1523,9 @@ export class World {
     }
     if (!this.storm) {
       if (!this.flowing || this.beat || (this.nextStorm -= dt) > 0) return;
+      // A page has one thunder, and it does not talk over anybody.
+      if (this.paced && (this.stormed || this.offer || (this.problem && !this.problem.solved) || !calmFor(this, 8))) return;
+      this.stormed = true;
       this.storm = {
         x: Math.max(70, Math.min(this.W - 70, h.x + h.face * this.W * 0.3)),
         y: Math.max(165, this.H * 0.24),

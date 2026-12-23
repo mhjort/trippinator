@@ -1,7 +1,8 @@
 // Plays one session in Chrome against a running trip and prints what the agent did.
-// Usage: node evals/play.ts <folder of a running trip> <character> [long|ask|ideas|book|game|ways|undo|deep]
+// Usage: node evals/play.ts <folder of a running trip> <character> [long|ask|ideas|book|game|ways|undo|deep|pace]
 // ideas answers every proposal, yes and no in turn, and keeps talking. TRIP_MINUTES sets how long (default 2.5).
 // ask makes five plain requests and takes a picture after each.
+// pace says things at set times, with silences between them, and takes a picture every ten seconds. For scripts/pace.ts.
 // long adds a refusal, overlapping moves, an accepted idea and a silence. It takes about three minutes.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -52,7 +53,7 @@ await draw(part.sketch);
 let wait = answer("1-born");
 await page.getByRole("button", { name: "Bring it to life" }).click();
 await wait;
-if (mode !== "ask") {
+if (mode !== "ask" && !(mode === "pace" && who === "tank")) {
   wait = answer("2-object");
   await draw(part.object);
   await wait;
@@ -112,6 +113,23 @@ if (mode === "game") {
   }
   await page.screenshot({ path: join(out, "end.png") });
   console.log(`problems met ${n}, page errors ${JSON.stringify(errors)}`);
+}
+if (mode === "pace") {
+  // The tank says what somebody really said in a game that was too busy. The others play an ordinary story.
+  const script: [number, string | Sketch][] = who === "tank"
+    ? [[2, "This is tank war game"], [18, "There should be some targets that the tank shoots"], [85, "Tanks should move slower. Like a real tank. Make it 3D world"], [128, "Make it a desert with lots of tanks that try to shoot each other"], [172, "Eventually we should win"], [200, "Oh no. I need more gasoline"]]
+    : [[45, "let's go to the harbour at night"], [75, [["Red", through([640, 540], [660, 470], [720, 470], [740, 540], [640, 540])]]], [125, "somebody is watching"], [165, "where are we going?"]];
+  const start = Date.now(), tag = page.getByRole("button", { name: "Do it", exact: true }), last = script.at(-1)![0] + 35;
+  for (let shot = 0; Date.now() - start < last * 1000; await page.waitForTimeout(250)) {
+    const t = (Date.now() - start) / 1000;
+    if (script.length && t > script[0][0]) {
+      const [, what] = script.shift()!;
+      if (typeof what === "string") { await page.getByRole("textbox").fill(what); await page.keyboard.press("Enter"); } else await draw(what);
+    }
+    if (await tag.isVisible() && (await page.locator("aside").count())) { await page.waitForTimeout(3000); await tag.click({ timeout: 1000 }).catch(() => {}); }
+    if (t > shot * 10) await page.screenshot({ path: join(out, `pace-${String(shot++).padStart(2, "0")}.png`) });
+  }
+  console.log(`page errors ${JSON.stringify(errors)}`);
 }
 if (mode === "undo") {
   // Takes the talk back and says it again, then the drawing. Does the story go another way, and is the first one forgotten?

@@ -2,6 +2,7 @@
 // Some it does by itself, so that the story gets a rhythm; the agent asks for others and writes what is said.
 import type { Point } from "./geometry.ts";
 import type { Act, Hero } from "./hero.ts";
+import { calmFor } from "./pace.ts";
 import { apart } from "./roam.ts";
 import { sides } from "./depth.ts";
 import type { Prop, World } from "./world.ts";
@@ -102,9 +103,12 @@ function ownIdea(w: World, h: Hero) {
     if (o.body) {
       // The agent has some time to write what they say to each other.
       o.due ??= w.T + (w.agent ? 11 : 3);
+      // One such meeting a page is enough, unless the agent wants another.
+      if (w.paced && (w.talked || !calmFor(w, 1))) continue;
       if (w.T < o.due || Math.abs(o.x - h.x) > w.W * 0.6) continue;
       const first = !o.met;
       o.met = true;
+      w.talked++;
       begin(w, "talk", o, [], true);
       if (first) w.onEvent({ type: "characters_met", thing: o.id, moves_as: o.body.form });
       return;

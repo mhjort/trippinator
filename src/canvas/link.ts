@@ -5,6 +5,8 @@ import type { Premiere } from "./Cinema.tsx";
 
 /** What the agent can ask of the page. */
 export interface Requests {
+  /** What is on the page, and whether more fits. */
+  stage(): unknown;
   do(input: Input): void;
   /** A film to show, or only to look at: one picture of every scene. */
   film(premiere: Premiere): void;
@@ -52,6 +54,7 @@ export class Link {
     socket.onmessage = async ({ data }) => {
       const message = JSON.parse(data);
       if (message.type === "do") for (const input of message.inputs) this.requests.do(input);
+      if (message.type === "stage") socket.send(JSON.stringify({ type: "picture", id: message.id, png: "", summary: this.requests.stage() }));
       if (message.type === "film") this.requests.film(message);
       if (message.type === "no_film") this.requests.noFilm();
       if (message.type === "sheet") {

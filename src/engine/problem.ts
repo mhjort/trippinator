@@ -149,6 +149,8 @@ function stepAnswer(w: World, h: Hero, p: Problem, a: Answer, dt: number, side: 
 
   if (a.phase === "act") {
     h.act = "stand";
+    // What was said first is read first.
+    if (w.paced && w.T - w.pace.line < 2.8) return void (a.since = w.T);
     if (!thing) {
       if (t < dt * 1.5) w.feel("music");
       if (t > 1.5) react();

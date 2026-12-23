@@ -1,3 +1,4 @@
+import type { Stage } from "../engine/pace.ts";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
@@ -57,7 +58,10 @@ const link = new AgentLink(projectDir, (move) =>
 
 // ---- event log
 
-const sentAt = new Map<number, number>();
+const sentAt = new Map<number, number>(), kindOf = new Map<number, string>();
+/** Moves in which the person did something and looks for an answer. Everything else can wait for its moment. */
+const PERSON = /^(human_(spoke|changed|looked|turned|took|brought)|object_drawn|character_born|proposal_(accepted|refused)|wish_waiting)/;
+const answers = (move_id?: number, wish?: number) => wish !== undefined || PERSON.test(kindOf.get(move_id ?? -1) ?? "");
 let nextMove = 1;
 
 function record(...entries: object[]) {
@@ -80,6 +84,7 @@ async function passOn({ type, id: proposal, ...detail }: WorldEvent) {
   // The agent has turned this page itself, and must not turn another one.
   if (type === "problem_solved" && detail.how === "door") return;
   const move: Move = { id: nextMove++, kind: type, detail: proposal ? { proposal, ...detail } : detail };
+  kindOf.set(move.id, type);
   sentAt.set(move.id, record({ kind: "move", author: "human", move, transport: link.transport }));
   await link.notifyAgent(move);
 }
@@ -106,6 +111,7 @@ async function rewound(e: Extract<LogEntry, { kind: "rewind" }>) {
     detail: { what, ...(things.length && { [back ? "things_gone" : "things_back"]: things }), page, ...(problem && { problem }) },
   };
   takenBack = move;
+  kindOf.set(move.id, move.kind);
   sentAt.set(move.id, record({ kind: "move", author: "human", move, transport: link.transport }));
   await link.notifyAgent(move);
 }
@@ -130,7 +136,7 @@ function doOnPage(...inputs: Input[]) {
   openPage().send(JSON.stringify({ type: "do", inputs }));
 }
 
-function takePicture(want: { view: View } | { tapes: Tape[]; size: [number, number] } | { type: "sheet"; film: Film; entries: LogEntry[] }, patience = 5000) {
+function takePicture(want: { view: View } | { type: "stage" } | { tapes: Tape[]; size: [number, number] } | { type: "sheet"; film: Film; entries: LogEntry[] }, patience = 5000) {
   const id = nextPicture++, from = openPage();
   return new Promise<z.infer<typeof Picture>>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -144,6 +150,48 @@ function takePicture(want: { view: View } | { tapes: Tape[]; size: [number, numb
     });
     from.send(JSON.stringify({ type: "look", id, ...want }));
   });
+}
+
+/** What is on the page now, and how much more fits. */
+const stage = async () => (await takePicture({ type: "stage" }, 2000)).summary as Stage;
+/** Why this does not fit on the page, or null. What the person asked for always fits. */
+async function noRoom(what: string, many = 1) {
+  const s = await stage();
+  if (!s.paced || s.room >= many) return null;
+  record({ kind: "refused", author: "agent", what, page: s.page });
+  return { ...text(`Not done: the page is full, and a reader can follow only so much. The agent's things on it: ${s.things.map((t) => `${t.id} (${t.what})`).join(", ") || "none"}. ` +
+    `${s.crowded ? "" : "Room for two. "}Use one of these for what you want to tell, act with clear to let one go, or turn the page. If the human asked for this, give the wish. Silence is fine, too.`), isError: true };
+}
+
+// ---- the director
+
+/** What has happened on the open page, and when the director looked last. */
+const scene = { page: 1, since: Date.now(), events: 0, checked: false, last: 0, person: Date.now(), agent: 0 };
+let note: { text: string; at: number } | null = null;
+const directed = process.env.TRIP_DIRECTOR !== "off";
+function watchScene(e: LogEntry) {
+  if (e.kind === "input") scene[e.author === "human" ? "person" : "agent"] = Date.now();
+  if (e.kind === "event" && ["page_turned", "human_turned_page"].includes(e.event.type)) Object.assign(scene, { page: e.event.page, since: Date.now(), events: 0, checked: false });
+  if (e.kind === "event" && ["object_drawn", "problem_set", "characters_met", "proposal_accepted", "human_spoke"].includes(e.event.type)) scene.events++;
+  if (e.kind === "input" && ["drop", "interact", "offer"].includes(e.input.type)) scene.events++;
+}
+setInterval(async () => {
+  const now = Date.now();
+  if (!directed || scene.checked || takenBack || front?.readyState !== 1 || !versions.some(isBorn)) return;
+  if (now - scene.since < 25_000 || now - scene.last < 60_000 || now - scene.person < 8000 || now - scene.agent < 4000) return;
+  const s = await stage().catch(() => null);
+  if (!s?.paced || s.crowded || s.busy || s.page_coming || !s.things.length || (scene.events < 5 && s.room > 0)) return;
+  Object.assign(scene, { checked: true, last: now });
+  const move: Move = { id: nextMove++, kind: "scene_check", detail: { page: s.page } };
+  kindOf.set(move.id, move.kind);
+  sentAt.set(move.id, record({ kind: "move", author: "canvas", move, transport: link.transport }));
+  await link.notifyAgent(move);
+}, 3000).unref();
+/** The result of a tool of the storyteller, with what the director wanted it to know. */
+function told(value: string) {
+  const fresh = note && Date.now() - note.at < 120_000 ? `\nA note from the director, for you only: ${note.text}` : "";
+  note = null;
+  return text(value + fresh);
 }
 
 live.on("connection", (socket: WebSocket) => {
@@ -166,6 +214,7 @@ live.on("connection", (socket: WebSocket) => {
     const fresh = message.entries.filter((e) => e.n > (stored.get(e.run) ?? -1) && stored.set(e.run, e.n));
     if (fresh.length) record(...fresh);
     for (const e of fresh as unknown as LogEntry[]) {
+      watchScene(e);
       if (e.kind === "start") frontLog = versions = [];
       if (e.kind === "start" || e.run === versions[0]?.run) versions = [...versions, e];
       if (e.kind === "rewind") frontLog = path(versions).filter((e) => e.kind !== "tick");
@@ -279,6 +328,7 @@ const physics = z.boolean().optional().describe(
   "true: the character is a ball here. Gravity moves it, it rolls and bounces, and the lines the human draws hang in the air as solid ramps. " +
   "A round character starts like this. false: it walks.",
 );
+const crowded = z.boolean().optional().describe("true only when the human wants a crowd, a battle, chaos: then this page holds more, and things need not wait for each other. false: it is over.");
 const deep = z.boolean().optional().describe(
   "true: this page pops up. The place gets depth, everybody gets a round body, and the camera moves. The character walks to the back and to the front, too. false: it is flat again.",
 );
@@ -306,9 +356,9 @@ mcp.registerTool(
     const start = move_id === undefined ? undefined : sentAt.get(move_id);
     if (move_id !== undefined && start === undefined) return { ...text(`No move with id ${move_id}.`), isError: true };
     if (takenBack && move_id !== undefined && move_id >= takenBack.id) takenBack = null;
-    doOnPage({ type: "say", line, ...(promise && { wish: { id: promise.wish, what: promise.what, where: promise.where, thing: promise.thing } }) });
+    doOnPage({ type: "say", line, ...((promise || answers(move_id)) && { asked: true }), ...(promise && { wish: { id: promise.wish, what: promise.what, where: promise.where, thing: promise.thing } }) });
     record({ kind: "say", author: "agent", id: move_id, line, ...(start && { delayMs: Date.now() - start }) });
-    return text("shown");
+    return told("shown");
   },
 );
 
@@ -329,6 +379,8 @@ mcp.registerTool(
         .strictObject({ id: z.number().int(), moves_as: z.enum([...FORMS, "nothing"]) })
         .optional()
         .describe("A thing in the world that should live and move about like this, or stand still again (nothing). For a bird, a fish or a ghost that the human drew, or when the guess in object_drawn is wrong."),
+      clear: z.array(z.number().int()).max(12).optional().describe("Numbers of your own things that have had their moment. They shrink and are gone. What the human drew stays."),
+      crowded,
       name: z.string().max(24).optional(),
       move: z.enum(["walk", "stand", "dance", "panic", "jump", "turn"]).optional(),
       emote: z.enum(EMOTES).optional(),
@@ -348,23 +400,34 @@ mcp.registerTool(
         .optional(),
     }),
   },
-  async ({ name, move, emote, drop, wish, style, deep, physics, moves_as, thing }) => {
+  async ({ name, move, emote, drop, wish, style, deep, physics, moves_as, thing, clear, crowded }) => {
     const inputs: Input[] = style ? [{ type: "style", style }] : [];
     if (deep !== undefined) inputs.push({ type: "deep", on: deep });
+    const asked = answers(undefined, wish) && { asked: true };
+    if (clear) {
+      const { human } = await stage(), theirs = clear.filter((id) => human.includes(id));
+      if (theirs.length) return { ...text(`${theirs.join(", ")} was drawn by the human. It stays.`), isError: true };
+      inputs.push({ type: "clear", things: clear });
+    }
+    if (crowded !== undefined) inputs.push({ type: "crowd", on: crowded });
+    if (drop && !asked && !crowded && !clear) {
+      const full = await noRoom("drop", drop.treasure ? 1 : drop.count);
+      if (full) return full;
+    }
     if (moves_as === "ball") physics = true;
     else if (moves_as) inputs.push({ type: "form", form: moves_as });
     if (thing) inputs.push({ type: "enliven", thing: thing.id, form: thing.moves_as === "nothing" ? null : thing.moves_as });
     if (physics !== undefined) inputs.push({ type: "physics", on: physics });
     if (name !== undefined) inputs.push({ type: "name", name });
     if (move) inputs.push({ type: "move_hero", move });
-    if (emote) inputs.push({ type: "emote", emote });
+    if (emote) inputs.push({ type: "emote", emote, ...asked });
     if (drop) {
       const strokes = drop.strokes.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, p: pointsOf(s) }));
-      inputs.push({ type: "drop", strokes, size: drop.size, where: drop.where, count: drop.count, treasure: drop.treasure, form: drop.moves_as, ...(drop.depth && { depth: drop.depth }) });
+      inputs.push({ type: "drop", strokes, size: drop.size, where: drop.where, count: drop.count, treasure: drop.treasure, form: drop.moves_as, ...(drop.depth && { depth: drop.depth }), ...asked });
     }
     if (!inputs.length) return { ...text("Nothing to do."), isError: true };
     doOnPage(...inputs, ...fulfil(wish));
-    return text("done");
+    return told("done");
   },
 );
 
@@ -390,8 +453,8 @@ mcp.registerTool(
   async ({ how, thing, lines, wish }) => {
     if (thing === undefined && !["talk", "sit", "rest", "put_down"].includes(how)) return { ...text(`To ${how.replace("_", " ")}, it needs a thing.`), isError: true };
     if (how === "talk" && !lines?.length) return { ...text("A talk needs lines."), isError: true };
-    doOnPage({ type: "interact", how, thing, lines }, ...fulfil(wish));
-    return text("done");
+    doOnPage({ type: "interact", how, thing, lines, ...(wish !== undefined && { asked: true }) }, ...fulfil(wish));
+    return told("done");
   },
 );
 
@@ -455,7 +518,8 @@ mcp.registerTool(
         .array(z.strictObject({ colour: Colour.default("ink"), filled, round, width: z.number().min(0.4).max(4).default(1), points: z.array(z.tuple([across, down])).min(2).max(40) }))
         .min(1).max(40)
         .describe(
-          "The place, from back to front, as lines through points. x runs 0 to 100 across, y 0 at the top to 56 at the ground; 57 to 66 is below ground. " +
+          "The place, from back to front, as lines through points. 5 to 12 of them; more than 14 only with crowded. Nothing in it looks like somebody who could act. " +
+            " x runs 0 to 100 across, y 0 at the top to 56 at the ground; 57 to 66 is below ground. " +
             "Both units are equally long, so a circle stays round. Large shapes, filled first and then outlined. Leave the middle and y under 14 calm.",
         ),
       sun: z.boolean().default(false).describe("Is the sun in the sky? Not indoors or under water."),
@@ -479,16 +543,21 @@ mcp.registerTool(
       style: style.describe("Another art style from here on, when the story has changed its tone. See act for the list. Left out, it stays as it is."),
       physics,
       deep,
+      crowded,
       wish,
     }),
   },
-  async ({ text: words, move_id, mood, backdrop, sun, character, bring, alone, here, wish, style, deep, physics, way, thing, spot }) => {
+  async ({ text: words, move_id, mood, backdrop, sun, character, bring, alone, here, wish, style, deep, physics, crowded, way, thing, spot }) => {
+    if (backdrop.length > 14 && !crowded && (await stage()).paced) {
+      record({ kind: "refused", author: "agent", what: "backdrop", strokes: backdrop.length });
+      return { ...text(`Not turned: ${backdrop.length} strokes are too many to see at once what matters. Leave out the small things: at most 14.`), isError: true };
+    }
     if (way === "door" && !here && thing === undefined) return text("Not turned: a door needs the number of a thing. look shows them. Drop a door with act first if there is none.");
     const start = move_id === undefined ? undefined : sentAt.get(move_id);
     const strokes = backdrop.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, s: s.width, p: pointsOf(s) }));
-    doOnPage({ type: "page", text: words, scene: { mood, sun, backdrop: strokes, hero: character }, bring, ...(alone && { alone }), here, style, physics, ...(deep !== undefined && { deep }), ...(way !== "turn" && !here && { way, thing, spot }) }, ...fulfil(wish));
+    doOnPage({ type: "page", text: words, scene: { mood, sun, backdrop: strokes, hero: character }, bring, ...(alone && { alone }), here, style, physics, ...(deep !== undefined && { deep }), ...(crowded !== undefined && { crowded }), ...(answers(move_id, wish) && { asked: true }), ...(way !== "turn" && !here && { way, thing, spot }) }, ...fulfil(wish));
     record({ kind: "say", author: "agent", id: move_id, line: words, page: true, ...(start && { delayMs: Date.now() - start }) });
-    return text(here ? "drawn" : way === "door" ? "it is on its way to the door" : "turned");
+    return told(here ? "drawn" : way === "door" ? "it is on its way to the door" : "turned");
   },
 );
 
@@ -517,9 +586,11 @@ mcp.registerTool(
     }),
   },
   async ({ problem, line: words, strokes, size, tries, move_id }) => {
-    doOnPage({ type: "problem", text: problem, line: words, strokes: strokes.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, p: pointsOf(s) })), size, tries });
+    const asked = answers(move_id), full = asked ? null : await noRoom("problem");
+    if (full) return full;
+    doOnPage({ type: "problem", ...(asked && { asked }), text: problem, line: words, strokes: strokes.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, p: pointsOf(s) })), size, tries });
     said(words, move_id);
-    return text("it is there");
+    return told("it is there");
   },
 );
 
@@ -543,7 +614,7 @@ mcp.registerTool(
   async ({ move_id, ...answer }) => {
     doOnPage({ type: "answer", ...answer });
     said(answer.line, move_id);
-    return text("the character is on it");
+    return told("the character is on it");
   },
 );
 
@@ -609,6 +680,8 @@ mcp.registerTool(
   },
 );
 
+/** Ideas that the human asked for in their own words. */
+const wished = new Set<string>();
 const tryOut = async (p: Proposal) => rehearse(frontLog, p, await (sandbox ??= createSandbox()));
 
 mcp.registerTool(
@@ -659,6 +732,12 @@ mcp.registerTool(
   async ({ id, pitch, asked, wish }) => {
     const p = proposals.get(id);
     if (p?.status !== "waiting") return { ...text(`${id} is not waiting.\n${proposals}`), isError: true };
+    if (!asked) {
+      const s = await stage();
+      if (s.paced && !s.crowded && (s.offered || s.problem !== null)) return { ...text(`Not now: ${s.problem !== null ? "a problem is open" : "this page has had its surprise"}. Keep ${id} for later.`), isError: true };
+      const full = await noRoom("offer");
+      if (full) return full;
+    }
     // The world may have changed since it was written.
     const { problem } = await tryOut(p);
     if (problem) {
@@ -667,8 +746,41 @@ mcp.registerTool(
     }
     if (pitch) p.pitch = pitch;
     doOnPage({ type: "offer", proposal: { id, pitch: p.pitch, anchor: p.anchor, code: p.code }, asked }, ...fulfil(wish));
+    if (asked) wished.add(id);
     proposals.mark(p, asked ? "accepted" : "offered");
     return text(`${asked ? "switched on" : "offered"}; ${proposals.waiting().length} more waiting`);
+  },
+);
+
+mcp.registerTool(
+  "direct",
+  {
+    _meta,
+    description:
+      "For the director agent only: tune the open page. Clear away what no longer matters, call a silence, leave a note for the storyteller. All of it is optional.",
+    inputSchema: z.strictObject({
+      page: z.number().int().describe("The page you looked at. If it has been turned meanwhile, nothing happens."),
+      clear: z.array(z.number().int()).max(12).default([]).describe("Numbers of the agent's things that have had their moment."),
+      switch_off: z.array(z.string()).max(5).default([]).describe("Ids of ideas that are on, such as p2."),
+      quiet: z.number().min(0).max(10).default(0).describe("Seconds in which nothing happens that nobody asked for."),
+      note: z.string().max(160).optional().describe("Up to 20 words for the storyteller: what the page is about, what to let rest."),
+    }),
+  },
+  async ({ page, clear, switch_off, quiet, note: words }) => {
+    const s = await stage();
+    if (s.page !== page || s.page_coming) return text("Too late: the page has been turned. Stop here.");
+    const kept: string[] = [], may = (id: string) => {
+      const t = s.things.find((t) => t.id.split(",").includes(id)), why = !t ? "is not the agent's" : id === String(s.problem) ? "is the open problem" : (t.asked || wished.has(id)) ? "is what the human asked for" : t.since < 8 && !id.startsWith("p") ? "has only just come" : "";
+      if (why) kept.push(`${id} ${why}`);
+      return !why;
+    };
+    const things = clear.filter((n) => may(String(n))), off = switch_off.filter(may), inputs: Input[] = off.map((id) => ({ type: "switch", id, on: false }));
+    if (things.length) inputs.push({ type: "clear", things });
+    if (quiet) inputs.push({ type: "hush", seconds: quiet });
+    if (inputs.length) doOnPage(...inputs);
+    if (words) note = { text: words, at: Date.now() };
+    record({ kind: "directed", author: "agent", page, clear: things, switch_off: off, quiet, note: words ?? null, kept });
+    return text(`done${kept.length ? `; left alone: ${kept.join(", ")}` : ""}`);
   },
 );
 

@@ -35,7 +35,9 @@ test("take a move back, try another way, and bring the first one back", { timeou
     await call("say", { move_id: 1, line: "This is Kevin" });
     await call("update_world", { add: [{ kind: "character", text: "Kevin hates soup" }] });
     await call("set_problem", { problem: "The guard", line: "A guard.", tries: ["He said no.", "He said it again."], strokes: [{ colour: "red", filled: true, points: [[20, 100], [20, 20], [80, 20], [80, 100], [20, 100]] }] });
-    await page.waitForTimeout(2500);
+    // It comes when the line has been read.
+    await page.waitForFunction(() => (window as any).trip.session.world.problem, undefined, { timeout: 15_000 });
+    await page.waitForTimeout(1500);
     // A tap is no move.
     await page.mouse.click(820, 250);
     await page.waitForTimeout(100);
@@ -48,7 +50,8 @@ test("take a move back, try another way, and bring the first one back", { timeou
     await call("say", { move_id: 2, line: "A hill" });
     await call("update_world", { add: [{ kind: "joke", text: "The hill is a hat" }] });
     await call("turn_page", { text: "On the hill.", mood: "day", backdrop: [{ points: [[0, 50], [100, 50]] }], character: { at: 30, size: 0.6 } });
-    await page.waitForTimeout(1500);
+    // The line before it is read first.
+    await page.waitForTimeout(4500);
     assert.equal((await world()).pages, 2);
     await page.setViewportSize({ width: 900, height: 700 });
     await page.waitForTimeout(200);
