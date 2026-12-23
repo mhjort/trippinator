@@ -2,7 +2,8 @@
 import { box, jitter, mod, oval, type Point, sharp, type Stroke } from "./geometry.ts";
 import { type Hero, posed } from "./hero.ts";
 import { fold, layout, MOODS, type Scene, SKETCH, TURN } from "./pages.ts";
-import { popped, shape, target, type Wish } from "./wishes.ts";
+import { popped as burst, shape, target, type Wish } from "./wishes.ts";
+import { type Affine, beyond, type Camera, cameraOf, FAR, isLow, lane, NEAR, popped, seenAt, sheets } from "./depth.ts";
 import { between, type Lens, lensAt, type Link } from "./gate.ts";
 import { radius } from "./physics.ts";
 import { spoken } from "./beats.ts";
@@ -240,11 +241,11 @@ function drawTexture(g: Pen, w: World) {
   g.restore();
 }
 
-export function drawHero(g: Pen, w: World, h: Hero) {
+export function drawHero(g: Pen, w: World, h: Hero, shadow = true) {
   const live = h.state === "live";
   g.save();
   g.translate(h.x, h.y);
-  if (live) {
+  if (live && shadow) {
     const lift = w.G - h.y, high = lift + (h.alt ?? 0);
     g.fillStyle = "#0003";
     g.beginPath();
@@ -265,8 +266,13 @@ export function drawHero(g: Pen, w: World, h: Hero) {
   }
   drawStrokes(g, w, h.ss, PEN / Math.sqrt(h.k), 0, (_, n) => posed(h, n, w.T));
   g.restore();
-  if (live && h.form === "ship" && !h.air) drawWater(g, w, h);
-  if (live && h.form === "car" && !h.air && (h.v ?? 0) > 60) drawExhaust(g, w, h);
+  drawTraces(g, w, h);
+}
+/** The sea around a ship, and the smoke behind a car. */
+export function drawTraces(g: Pen, w: World, h: Hero) {
+  if (h.state !== "live" || h.air) return;
+  if (h.form === "ship") drawWater(g, w, h);
+  if (h.form === "car" && (h.v ?? 0) > 60) drawExhaust(g, w, h);
 }
 
 /** How deep a ship lies in the water. A face on the hull stays dry. */
@@ -395,28 +401,33 @@ function landscape(w: World) {
   };
 }
 
-function drawScenery(g: Pen, w: World, L: ReturnType<typeof landscape>) {
+/** `wide`: how far beyond the edges of the view. */
+function drawHills(g: Pen, w: World, L: ReturnType<typeof landscape>, wide = 0) {
   if (!w.grow) return;
   const { W, H, G, pan, grow } = w;
   g.save();
   g.fillStyle = L.colour;
   g.globalAlpha = 0.4;
   g.beginPath();
-  g.moveTo(0, G + 8);
-  for (let x = 0; x <= W + 10; x += 10) {
+  g.moveTo(-wide, G + 8);
+  for (let x = -wide; x <= W + wide + 10; x += 10) {
     const u = x - W / 2 + pan * 0.5;
     const peak = (n: number, o: number) => 1 - Math.abs((mod(u + o, n) / n) * 2 - 1);
     const hills = L.hill * (1.1 + 0.6 * Math.sin(u * 0.009) + 0.3 * Math.sin(u * 0.021));
     g.lineTo(x, G - grow * H * (hills + L.peak * Math.max(peak(290, 0), peak(410, 120) * 0.8)));
   }
-  g.lineTo(W + 10, G + 8);
+  g.lineTo(W + wide + 10, G + 8);
   g.fill();
   g.restore();
+}
 
+function drawPlants(g: Pen, w: World, L: ReturnType<typeof landscape>, wide = 0) {
+  if (!w.grow) return;
+  const { W, G, pan, grow } = w;
   // Flowers, trees, rocks and houses.
   for (let i = 0; i < 32; i++) {
     const wx = i * 125 + jitter(i, 3) * 60, x = w.wrapX(wx + W / 2 - pan);
-    if (x < -60 || x > W + 60) continue;
+    if (x < -60 - wide || x > W + 60 + wide) continue;
     const zone = Math.floor(mod(wx + ZONE / 2, LOOP) / ZONE), k = 1 + jitter(i, 5) * 0.5;
     const mark = (P: Point[], n: number, filled = false) => {
       if (filled) {
@@ -460,7 +471,8 @@ function drawGround(g: Pen, w: World, colour: string) {
   g.fill();
 }
 
-function drawIdeas(g: Pen, w: World) {
+/** `solid`: the little friend has a body, so it is drawn with the others. */
+function drawIdeas(g: Pen, w: World, solid = false) {
   if (w.mode !== "live" || w.hero?.state !== "live") return;
   if (w.offer) {
     g.save();
@@ -468,7 +480,7 @@ function drawIdeas(g: Pen, w: World) {
     w.offer.ghost(g, w);
     g.restore();
   }
-  for (const p of w.ideas) if (w.on.has(p.id)) p.draw?.(g, w);
+  for (const p of w.ideas) if (w.on.has(p.id) && !(solid && p.id === "mate")) p.draw?.(g, w);
 }
 
 const EMOTE_SHAPES: Record<Emote, [colour: number, points: Point[]][]> = {
@@ -554,12 +566,12 @@ function drawSpeech(g: Pen, w: World) {
 
 /** A balloon with what the person asked for. While the agent makes it, a pencil scribbles in it. It bursts where the thing appears. */
 function drawWish(g: Pen, w: World, q: Wish) {
-  const { lines, a, b: low } = shape(q.text), making = q.state === "promised", b = low + (making ? 9 : 0), pop = popped(w, q), { ink } = palette(w);
+  const { lines, a, b: low } = shape(q.text), making = q.state === "promised", b = low + (making ? 9 : 0), pop = burst(w, q), { ink } = palette(w);
   const [tx, ty] = target(w, q), way = Math.atan2(ty - q.y, tx - q.x);
   g.save();
-  const burst = pop > 0 && q.state === "done";
-  g.translate(burst ? tx : q.x, burst ? ty : q.y);
-  if (burst) {
+  const bang = pop > 0 && q.state === "done";
+  g.translate(bang ? tx : q.x, bang ? ty : q.y);
+  if (bang) {
     for (let i = 0; i < 9; i++) {
       const t = (i / 9) * 6.283, near = 0.7 + pop * 0.5, far = near + 0.35 * (1 - pop);
       line(g, w, [[Math.cos(t) * 52 * near, Math.sin(t) * 52 * near], [Math.cos(t) * 52 * far, Math.sin(t) * 52 * far]], i % 3 ? 4 : 1, 5, 620 + i);
@@ -625,7 +637,7 @@ function drawDive(g: Pen, outer: World, inner: World, { at, r, way }: Link, p: n
 
 /** The magnifying glass that the person holds over something. */
 function drawLens(g: Pen, w: World, l: Lens) {
-  const [x, y] = lensAt(w, l), r = l.r * (1 + (w.calm ? 0 : Math.sin(w.T * 4) * 0.03)), age = Math.min(1, (w.T - l.since) * 4);
+  const [x, y] = seenAt(w, lensAt(w, l)), r = l.r * (1 + (w.calm ? 0 : Math.sin(w.T * 4) * 0.03)), age = Math.min(1, (w.T - l.since) * 4);
   const ring = (k: number) => Array.from({ length: 31 }, (_, i): Point => [x + Math.cos((i / 30) * 6.2832) * r * k * age, y + Math.sin((i / 30) * 6.2832) * r * k * age]);
   g.save();
   const base = g.globalAlpha;
@@ -644,18 +656,22 @@ function drawLens(g: Pen, w: World, l: Lens) {
   line(g, w, Array.from({ length: 7 }, (_, i): Point => [x + Math.cos(t + i * 0.11) * r * 0.72, y + Math.sin(t + i * 0.11) * r * 0.72]), 3, 4, 582);
 }
 
-/** The place of a composed page. A new one draws itself. */
-function drawScene(g: Pen, w: World, scene: Scene) {
-  const place = layout(w), total = scene.backdrop.reduce((n, s) => n + s.p.length, 0);
+/** The strokes of a place that are there already. A new one draws itself. */
+function begun(w: World, scene: Scene): Stroke[] {
+  const total = scene.backdrop.reduce((n, s) => n + s.p.length, 0);
   let n = w.calm ? total : ((w.T - scene.since) / SKETCH) * total;
-  const begun = scene.backdrop.flatMap((s): Stroke[] => {
+  return scene.backdrop.flatMap((s): Stroke[] => {
     const left = n;
     n -= s.p.length;
     return left <= 0 ? [] : [n >= 0 ? s : { ...s, f: false, p: s.p.slice(0, Math.ceil(left)) }];
   });
+}
+/** The place of a composed page. */
+function drawScene(g: Pen, w: World, scene: Scene) {
+  const place = layout(w);
   g.save();
   g.globalAlpha = 0.88; // it stays a little behind the story
-  drawStrokes(g, w, begun, 4.5, 500, (s) => s.p.map(place));
+  drawStrokes(g, w, begun(w, scene), 4.5, 500, (s) => s.p.map(place));
   g.restore();
 }
 
@@ -724,7 +740,114 @@ export function drawWorld(g: Pen, w: World) {
   line(g, over, sharp([...back, back[0]]), 0, 4, 560);
 }
 
+/** What draws the figures of a popped-up page with real bodies. Only a browser has it; without, they stay cut out of paper. */
+export interface Bodies {
+  /** Not when the browser has taken the graphics away. */
+  ready(): boolean;
+  /** Draws all of them over the page, as strongly as `alpha` says. */
+  paint(g: Pen, w: World, camera: Camera, alpha: number): void;
+}
+let bodies: Bodies | null = null;
+export const setBodies = (b: Bodies | null) => void (bodies = b);
+
+/** The same page, popped up: the place stands in sheets behind one another, and the figures have bodies. */
+function drawDeep(g: Pen, w: World) {
+  const { W, H, G } = w, c = cameraOf(w), wide = W * 0.4;
+  const on = (m: Affine, draw: () => void) => { g.save(); g.transform(...m); draw(); g.restore(); };
+  const area = (colour: string, ...P: Point[]) => { g.fillStyle = colour; g.beginPath(); for (const p of P) g.lineTo(p[0], p[1]); g.fill(); };
+  g.lineCap = g.lineJoin = "round";
+  g.fillStyle = palette(w).paper;
+  g.fillRect(0, 0, W, H);
+  drawTexture(g, w);
+  if (!w.scene || w.scene.sun) drawSun(g, w);
+
+  const L = w.scene ? null : landscape(w), ground = L ? L.colour : palette(w).ground;
+  if (L) on(c.sheet(FAR), () => drawHills(g, w, L, wide * 1.6));
+  const [a, b, d, e] = [c.project([-wide * 2, G + 3], FAR), c.project([W + wide * 2, G + 3], FAR), c.project([W + wide, G + 3], NEAR), c.project([-wide, G + 3], NEAR)];
+  area(ground, a, b, d, e);
+  if (w.scene) {
+    const place = layout(w), now = begun(w, w.scene), { backdrop } = w.scene;
+    const paint = (ss: { s: Stroke; n: number }[]) => {
+      g.globalAlpha = 0.88;
+      drawStrokes(g, w, ss.map((e) => e.s), 4.5, 500 + (ss[0]?.n ?? 0), (s) => beyond(s.p).map(place));
+    };
+    // The sorting looks at the finished place, so that nothing jumps while it is drawn.
+    for (const { z, ss } of sheets(backdrop)) {
+      const there = ss.flatMap(({ n }) => (now[n] ? [{ s: now[n], n }] : []));
+      if (there.length) on(c.sheet(z), () => paint(there));
+    }
+    drawFront();
+    const under = now.map((s, n) => ({ s, n })).filter((e) => isLow(backdrop[e.n]));
+    if (under.length) on(c.sheet(NEAR), () => paint(under));
+  } else {
+    on(c.sheet(FAR * 0.4), () => drawPlants(g, w, L!, wide));
+    on(c.story, () => drawStorm(g, w));
+    drawFront();
+  }
+  function drawFront() {
+    // The ground is cut off at the front, a little darker there.
+    const P: Point[] = [d, e, c.project([-wide, H * 1.5], NEAR), c.project([W + wide, H * 1.5], NEAR)];
+    area(ground, ...P);
+    g.save();
+    g.globalAlpha *= 0.1 * c.amount;
+    area("#000000", ...P);
+    g.restore();
+  }
+
+  const story = w.hero!.state === "live", hero = w.away ? null : w.hero;
+  if (story) on(c.story, () => { for (const p of w.ideas) if (w.on.has(p.id)) p.back?.(g, w); });
+  // Shadows lie on the ground.
+  const shade = (x: number, y: number, half: number, z: number) => {
+    const k = half / (1 + Math.max(0, G - y) / 200);
+    area("#0003", ...Array.from({ length: 25 }, (_, i) => c.project([x + Math.cos(i * 0.2618) * k, G + 4], z + Math.sin(i * 0.2618) * k * 0.55 * c.amount)));
+  };
+  for (const o of w.props) if (!o.held) shade(o.x, o.y - (o.body?.alt ?? 0), o.w * (o.k ?? 1) * 0.45, lane(w, o));
+  if (hero) shade(hero.x, hero.y - (hero.alt ?? 0), hero.w * hero.k * 0.42, 0);
+  const mate = w.mate && w.on.has("mate") ? w.mate : null;
+  if (mate) shade(mate.x, mate.y, mate.w * mate.k * 0.42, -30);
+
+  // The flat figures fade while they get their bodies.
+  const alpha = Math.min(1, c.amount * 4), solid = !!bodies?.ready();
+  if (!solid || alpha < 1) {
+    for (const o of w.props) on(c.sheet(lane(w, o)), () => drawProp(g, w, o, false));
+    if (hero) on(c.story, () => drawHero(g, w, hero, false));
+  }
+  if (solid) {
+    bodies!.paint(g, w, c, alpha);
+    for (const o of w.props) if (o.body) on(c.sheet(lane(w, o)), () => drawTraces(g, w, { ...o.body!, x: o.x, y: o.y }));
+    if (hero) on(c.story, () => drawTraces(g, w, hero));
+  }
+  on(c.story, () => { drawIdeas(g, w, solid); drawOverlay(g, w); });
+  const seen = (s: Stroke) => s.p.map((q) => c.project(q));
+  drawStrokes(g, w, w.pending, PEN, 60, seen);
+  drawStrokes(g, w, w.drawing(), PEN, 99, seen);
+}
+
+/** A spot of the page, or many, as they are seen. For what is drawn over a page from outside. */
+export const seenStroke = (w: World, s: Stroke): Stroke => (popped(w) ? { ...s, p: s.p.map((q) => seenAt(w, q)) } : s);
+
+function drawProp(g: Pen, w: World, o: World["props"][number], shadow = true) {
+  g.save();
+  g.translate(o.x, o.y);
+  if (o.tilt) g.rotate(o.tilt);
+  const k = o.k ?? 1;
+  g.scale((1 + o.sq) * k * (o.kx ?? 1), (1 - o.sq) * k * (o.ky ?? 1));
+  if (o.body) {
+    g.translate(-o.x, -o.y);
+    drawHero(g, w, { ...o.body, x: o.x, y: o.y + (o.body.alt ?? 0) }, shadow);
+  } else drawStrokes(g, w, o.ss, PEN, 30);
+  g.restore();
+}
+
+function drawOverlay(g: Pen, w: World) {
+  drawLabels(g, w);
+  if (w.mode !== "live") return;
+  drawSpeech(g, w);
+  for (const q of w.wishes) drawWish(g, w, q);
+}
+
 export function drawPage(g: Pen, w: World) {
+  if (popped(w)) return drawDeep(g, w);
   g.lineCap = g.lineJoin = "round";
   g.fillStyle = palette(w).paper;
   g.fillRect(0, 0, w.W, w.H);
@@ -735,7 +858,8 @@ export function drawPage(g: Pen, w: World) {
     drawScene(g, w, w.scene);
   } else {
     const L = landscape(w);
-    drawScenery(g, w, L);
+    drawHills(g, w, L);
+    drawPlants(g, w, L);
     drawStorm(g, w);
     drawGround(g, w, L.colour);
   }
@@ -752,25 +876,10 @@ export function drawPage(g: Pen, w: World) {
     drawStrokes(g, w, begun, PEN);
   }
   if (w.mode === "live" && w.hero?.state === "live") for (const p of w.ideas) if (w.on.has(p.id)) p.back?.(g, w);
-  for (const o of w.props) {
-    g.save();
-    g.translate(o.x, o.y);
-    if (o.tilt) g.rotate(o.tilt);
-    const k = o.k ?? 1;
-    g.scale((1 + o.sq) * k * (o.kx ?? 1), (1 - o.sq) * k * (o.ky ?? 1));
-    if (o.body) {
-      g.translate(-o.x, -o.y);
-      drawHero(g, w, { ...o.body, x: o.x, y: o.y + (o.body.alt ?? 0) });
-    } else drawStrokes(g, w, o.ss, PEN, 30);
-    g.restore();
-  }
+  for (const o of w.props) drawProp(g, w, o);
   if (w.hero && w.mode === "live" && !w.away) drawHero(g, w, w.hero);
   drawIdeas(g, w);
-  drawLabels(g, w);
-  if (w.mode === "live") {
-    drawSpeech(g, w);
-    for (const q of w.wishes) drawWish(g, w, q);
-  }
+  drawOverlay(g, w);
   drawStrokes(g, w, w.pending, PEN, 60);
   drawStrokes(g, w, w.drawing(), PEN, 99);
 }

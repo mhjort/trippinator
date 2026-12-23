@@ -37,6 +37,8 @@ export interface Hero extends Rig {
   alt?: number;
   /** What it does with its hands, how far it leans over, and how far it has sat down. See beats.ts. */
   hands?: "up" | "out" | "down" | "talk" | "hips";
+  /** Which way its body is turned on a popped-up page: 0 to the right, half a turn to the left. */
+  yaw?: number;
   lean?: number;
   sits?: number;
   /** Running off the page. */
@@ -98,12 +100,12 @@ function pose(e: Limb, h: Hero) {
   return Math.sin(h.t * 1.3) * 0.14;
 }
 
-/** The points of stroke n where they are now, with the limbs in motion. */
-export function posed(h: Hero, n: number, T: number): Point[] {
+/** The points of stroke n where they are now, with the limbs in motion. Or other points that move with it; `along` tells at which point of the stroke each of them is. */
+export function posed(h: Hero, n: number, T: number, points = h.ss[n].p, along = (i: number) => i): Point[] {
   const s = h.ss[n], live = h.state === "live";
-  if (!s.seg.length) return live && h.form ? bent(h, s, s.p) : s.p;
-  const swung = s.p.map((q, i): Point => {
-    const e = s.seg.find((e) => i <= e.to) || s.seg[0];
+  if (!s.seg.length) return live && h.form ? bent(h, s, points) : points;
+  const swung = points.map((q, i): Point => {
+    const e = s.seg.find((e) => along(i) <= e.to) || s.seg[0];
     const r = live ? pose(e, h) : h.twitch * Math.sin(T * 40 + n);
     const c = Math.cos(r), d = Math.sin(r), x = q[0] - e.x, y = q[1] - e.y;
     return [e.x + x * c - y * d, e.y + x * d + y * c];

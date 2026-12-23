@@ -303,3 +303,29 @@ Captions on drawn pages have paper around the letters, because the agent does dr
 **Still open.** In the first three live sessions one film was made, in 40 seconds. In the other two a safety classifier stopped the documentarian after it had read the material, without saying why. Milestone 5 is not done until three different sessions have their films.
 
 **When there is no film**, the agent says so with `film_failed`, and the page asks the person whether to try again. The agent never tries again by itself, since a refusal may have a reason. If no answer comes at all, the page stops waiting after six minutes. A finished film stays in the menu, so "Later" is not "never".
+
+## 22. Pages that pop up
+
+A page can rise out of the paper: the place gets depth, the drawings get round bodies, and the camera moves. The agent does it with `deep` in `turn_page` and `act`, the person in the menu. It belongs to its page, like the style, and is meant as a rare surprise.
+
+- **3D is another way to draw a page, not another world.** The story stays in one plane, with the same coordinates. So movement, problems, doors, the log and undo know nothing of it. A test checks that the character walks exactly the same way.
+- **People draw as before.** The pointer is translated to the spot of the story under it. The camera follows the clock of the world, which stands still while somebody draws.
+- **Seen straight on, everything is where it was.** What stands further back is larger, to make up for the distance.
+- **The camera follows from the world alone** (`src/engine/depth.ts`), so replays, the book and the film show the same.
+- **A closed line swells like a cushion** (`src/stage/puff.ts`), other lines stay lines. Faces are there on both sides. So turning around gives the same picture as mirroring did, and nobody has to invent a back. Wheels stand on both sides of the car.
+- **The place is not 3D.** Its strokes are sorted into at most six sheets, drawn by the same code as ever, on a slant. So all styles work, and it still draws itself.
+- **Only the figures need WebGL.** They are drawn with three.js and copied onto the ordinary canvas. That is why turning pages, the book and the film work without changes. Without WebGL the figures stay flat and stand in the depth, like a paper theatre.
+- **Every style has its own surface**: hatching, dots, knife marks, wash, paper, glass with light in it.
+- Old logs have no `deep`, so they replay as before.
+
+Cost: 1 to 8 ms for the body of a new drawing. A character with three friends in front of 40 strokes runs at 60 frames a second in all nine styles, at 2880 x 1800 on the laptop it was built on. three.js adds 0.5 MB to `dist/main.cjs`, which is now 5.0 MB.
+
+Known limits:
+
+- Blank shapes become solid, since a body cannot be seen through.
+- Stick figures gain little: only their heads get a body.
+- Sheets are placed exactly at the ends of the ground, and up to about 15 pixels off elsewhere. The agents' ideas and the balloons are exact near the character.
+- Ideas of agents stay flat.
+- "Watch its origin" shows the flat page.
+
+**Check: four live sessions on Sonnet 5.6**, with a scripted person. "Make this 3D" was done after 2.2 and 2.9 seconds. A forest "where everything comes out of the paper" came popped up both times, after 7.8 and 12 seconds. In two books where nobody asked, the agent used it once in one (inside a wall) and not at all in the other. No page errors. Answers took 5.7 seconds in the middle, against 3.2 to 5.6 in the sessions of the day before; what causes the difference has not been measured. The sessions also showed that agents draw a filled shape and then the same line as its outline: that is now one body.

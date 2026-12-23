@@ -34,11 +34,12 @@ export function material(entries: Entry[], notes: Record<string, unknown>[] = []
     if (i.type === "move") longestLine = Math.max(longestLine, i.p.length);
     if (i.type === "talk") put(`the person says: "${i.text}"`);
     if (i.type === "say") put(`the book says: "${i.line}"`);
-    if (i.type === "page") put(`the book ${i.here ? "draws this page" : "turns to a page"}: "${i.text}" (mood ${i.scene.mood}${i.way ? `, through ${i.way}` : ""})`);
+    if (i.type === "page") put(`the book ${i.here ? "draws this page" : "turns to a page"}: "${i.text}" (mood ${i.scene.mood}${i.way ? `, through ${i.way}` : ""}${i.deep ? ", and it pops up out of the paper, with depth and round bodies" : ""})`);
     if (i.type === "problem") put(`the book: "${i.line}" The character will try: ${i.tries.map((t) => JSON.stringify(t)).join(", ")}`);
     if (i.type === "answer") put(`the answer${i.thing ? ` (thing ${i.thing})` : ""} is used to ${i.use}; outcome ${i.outcome}, ${i.works ? "works" : "does not work"}: "${i.line}" Then: "${i.after}"`);
     if (i.type === "interact") put(`the character does: ${i.how}${i.thing ? ` with thing ${i.thing}` : ""}${i.lines?.length ? `. ${i.lines.map((l) => `${l.who}: "${l.text}"`).join(" ")}` : ""}`);
     if (i.type === "name") put(`the character is called ${i.name}`);
+    if (i.type === "deep") put(i.on ? "the page popped up out of the paper, with depth and round bodies" : "the page was flat again");
     if (i.type === "style") put(`everything is drawn in ${i.style} from now on`);
     if (i.type === "drop") put("the book drops a thing it has drawn");
   }

@@ -67,10 +67,12 @@ export type Input =
   | { type: "resize_hero"; size: number }
   | { type: "goal"; text: string }
   /** Turns to a new page, or with `here` draws the scene on the open one. `bring`: ideas that come along. */
-  | { type: "page"; text: string; scene: Omit<Scene, "since">; bring?: string[]; alone?: boolean; here?: boolean; style?: Style; physics?: boolean; way?: Way; thing?: number; spot?: { at: number[]; size: number } }
+  | { type: "page"; text: string; scene: Omit<Scene, "since">; bring?: string[]; alone?: boolean; here?: boolean; style?: Style; physics?: boolean; deep?: boolean; way?: Way; thing?: number; spot?: { at: number[]; size: number } }
   /** Something was circled with the magnifying glass. */
   | { type: "peek"; p: Point[] }
   | { type: "style"; style: Style }
+  /** The page pops up into depth, or lies flat again. */
+  | { type: "deep"; on: boolean }
   /** Something is in the way. See problem.ts. */
   | { type: "problem"; text: string; line: string; strokes: Stroke[]; size: number; tries: string[] }
   /** What the person's answer is, and what it does. Without a thing number, the last thing they drew. */
@@ -83,7 +85,7 @@ export const EMOTES = ["heart", "question", "surprise", "music", "sleep", "sweat
 export type Emote = (typeof EMOTES)[number];
 
 /** What the page, not the person, sends, plus what the agent sends. These do not count as being active. */
-const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch", "offer", "page", "problem", "answer", "wish_done", "style", "physics", "form", "enliven", "interact", "done"];
+const NOT_HUMAN: Input["type"][] = ["resize", "theme", "say", "name", "move_hero", "emote", "drop", "fix_rig", "draw_on", "recolour", "erase", "resize_hero", "goal", "switch", "offer", "page", "problem", "answer", "wish_done", "style", "deep", "physics", "form", "enliven", "interact", "done"];
 /** Seconds of silence after which the agent hears about it. After the last one it is left in peace. */
 const QUIET = [40, 120];
 
@@ -185,7 +187,7 @@ export function frame(strokes: Stroke[], size: number) {
 /** What belongs to a page and stays behind when it is turned. The rest, such as the character's looks, is shared. */
 const LEAF = [
   "hero", "props", "drawn", "pan", "grow", "emote", "mood", "ideas", "on", "accepted", "refused", "nextOffer",
-  "mate", "trail", "egg", "bird", "cloud", "hopAt", "storm", "nextStorm", "problem", "answer", "style", "physics",
+  "mate", "trail", "egg", "bird", "cloud", "hopAt", "storm", "nextStorm", "problem", "answer", "style", "physics", "deep", "pop",
 ] as const;
 
 export const PEN = 6;
@@ -292,6 +294,9 @@ export class World {
   style: Style = "scribble";
   /** The character rolls on this page. */
   physics = false;
+  /** The page has popped up, and when it did, or when it went flat again. Null: it was always flat. See depth.ts. */
+  deep = false;
+  pop: number | null = null;
   /** What it has stopped for, and what it carries. See beats.ts. */
   beat: Beat | null = null;
   carried: { thing: Prop; until: number } | null = null;
@@ -435,6 +440,7 @@ export class World {
         }
         return this.speak(i.line);
       case "style": return this.setStyle(i.style);
+      case "deep": return this.setDeep(i.on);
       case "wish_done":
         for (const q of this.wishes) if (q.id === i.id) settle(this, q, "done");
         return;
@@ -572,6 +578,19 @@ export class World {
     // What hung in the air comes down.
     if (!on) for (const o of this.props) if (o.solid) Object.assign(o, { solid: undefined, vy: 1 });
   }
+  private setDeep(on: boolean, wait = 0) {
+    if (this.mode !== "live" || on === this.deep) return;
+    this.deep = on;
+    this.pop = this.T + (this.calm ? 0 : wait);
+  }
+  /** On a popped-up page nobody is mirrored. They turn around. */
+  private turnBodies(dt: number) {
+    for (const h of [this.hero, this.mate, ...this.props.map((o) => o.body)])
+      if (h) {
+        const to = h.face < 0 ? Math.PI : 0;
+        h.yaw = h.yaw === undefined ? to : h.yaw + (to - h.yaw) * Math.min(1, dt * 9);
+      }
+  }
   private setStyle(style: Style) {
     if (this.mode === "draw" || style === this.style) return;
     this.restyle = this.calm || this.turn ? null : { from: this.style, since: this.T };
@@ -625,6 +644,8 @@ export class World {
       this.accepted = [];
       this.refused = [];
       this.nextOffer = 5;
+      this.deep = false;
+      this.pop = null;
       this.place();
     }
     this.ideas.push(...waiting);
@@ -648,10 +669,10 @@ export class World {
     this.onEvent({ type: "human_turned_page", page: to + 1, of: this.pages.length, ...(blank && { empty: true }) });
   }
 
-  private openPage({ text, scene, bring = [], here, style, physics, ...how }: Extract<Input, { type: "page" }>) {
+  private openPage({ text, scene, bring = [], here, style, physics, deep, ...how }: Extract<Input, { type: "page" }>) {
     this.nextPage = null;
     if (this.mode !== "live" || this.origin) return;
-    const page = { text, scene, bring, here, style, physics, ...how }, link = here ? null : linkTo(this, page);
+    const page = { text, scene, bring, here, style, physics, deep, ...how }, link = here ? null : linkTo(this, page);
     const door = link?.way === "door" ? this.props.find((o) => o.id === how.thing) : undefined;
     if (door && !this.leaving && !this.away && !this.calm && this.pages.length < MOST_PAGES) {
       // First it has to get there. The page opens when it has gone in.
@@ -674,6 +695,7 @@ export class World {
     if (here) {
       if (style) this.setStyle(style);
       if (physics !== undefined) this.setPhysics(physics);
+      if (deep !== undefined) this.setDeep(deep);
       this.pages[this.at].scene = drawn;
       this.pan = 0;
       // Hats and followers stay on. Only the character may move.
@@ -689,6 +711,8 @@ export class World {
       this.goTo(this.pages.length - 1);
       if (style) this.style = style;
       if (physics !== undefined) this.setPhysics(physics);
+      // First it is a page like any other.
+      if (deep) this.setDeep(true, TURN + 0.4);
       if (door && !this.away) {
         // The other side of the same door.
         const k = scene.hero.size, o = this.addProp(door.ss.map((s) => ({ ...s, p: s.p.map((q): Point => [q[0] * k, q[1] * k]) })));
@@ -1166,6 +1190,8 @@ export class World {
     this.goal = null;
     this.wishes = [];
     this.style = "scribble";
+    this.deep = false;
+    this.pop = null;
     this.physics = this.isBorn = false;
     this.form = null;
     this.lens = this.leaving = this.beat = this.carried = null;
@@ -1291,6 +1317,7 @@ export class World {
 
   step(dt: number) {
     this.T += dt;
+    if (this.pop !== null) this.turnBodies(dt);
     this.runTimers();
     if (this.turn && this.T - this.turn.since > TURN) this.turn = null;
     if (this.restyle && this.T - this.restyle.since > RESTYLE) this.restyle = null;

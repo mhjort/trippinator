@@ -279,6 +279,9 @@ const physics = z.boolean().optional().describe(
   "true: the character is a ball here. Gravity moves it, it rolls and bounces, and the lines the human draws hang in the air as solid ramps. " +
   "A round character starts like this. false: it walks.",
 );
+const deep = z.boolean().optional().describe(
+  "true: this page pops up. The place gets depth, everybody gets a round body, and the camera moves. Everything works as before. false: it is flat again.",
+);
 const wish = z.number().int().optional().describe("The number of the wish that this fulfils. Its balloon pops.");
 const fulfil = (id?: number): Input[] => (id === undefined ? [] : [{ type: "wish_done", id }]);
 
@@ -319,6 +322,7 @@ mcp.registerTool(
     inputSchema: z.strictObject({
       wish,
       style,
+      deep,
       moves_as: z.enum([...FORMS, "ball"]).optional().describe(`What the drawing is, and so how it moves. Correct it when the guess in character_born or look is wrong, or when it turns into something else. ${Object.entries(FORM_NOTES).map(([k, v]) => `${k}: ${v}`).join(". ")}.`),
       physics,
       thing: z
@@ -343,8 +347,9 @@ mcp.registerTool(
         .optional(),
     }),
   },
-  async ({ name, move, emote, drop, wish, style, physics, moves_as, thing }) => {
+  async ({ name, move, emote, drop, wish, style, deep, physics, moves_as, thing }) => {
     const inputs: Input[] = style ? [{ type: "style", style }] : [];
+    if (deep !== undefined) inputs.push({ type: "deep", on: deep });
     if (moves_as === "ball") physics = true;
     else if (moves_as) inputs.push({ type: "form", form: moves_as });
     if (thing) inputs.push({ type: "enliven", thing: thing.id, form: thing.moves_as === "nothing" ? null : thing.moves_as });
@@ -472,14 +477,15 @@ mcp.registerTool(
         .describe("With zoom_out: where in your backdrop the old page was, and how wide it is there. Draw what it was: a snow globe, a stamp, an eye."),
       style: style.describe("Another art style from here on, when the story has changed its tone. See act for the list. Left out, it stays as it is."),
       physics,
+      deep,
       wish,
     }),
   },
-  async ({ text: words, move_id, mood, backdrop, sun, character, bring, alone, here, wish, style, physics, way, thing, spot }) => {
+  async ({ text: words, move_id, mood, backdrop, sun, character, bring, alone, here, wish, style, deep, physics, way, thing, spot }) => {
     if (way === "door" && !here && thing === undefined) return text("Not turned: a door needs the number of a thing. look shows them. Drop a door with act first if there is none.");
     const start = move_id === undefined ? undefined : sentAt.get(move_id);
     const strokes = backdrop.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, s: s.width, p: pointsOf(s) }));
-    doOnPage({ type: "page", text: words, scene: { mood, sun, backdrop: strokes, hero: character }, bring, ...(alone && { alone }), here, style, physics, ...(way !== "turn" && !here && { way, thing, spot }) }, ...fulfil(wish));
+    doOnPage({ type: "page", text: words, scene: { mood, sun, backdrop: strokes, hero: character }, bring, ...(alone && { alone }), here, style, physics, ...(deep !== undefined && { deep }), ...(way !== "turn" && !here && { way, thing, spot }) }, ...fulfil(wish));
     record({ kind: "say", author: "agent", id: move_id, line: words, page: true, ...(start && { delayMs: Date.now() - start }) });
     return text(here ? "drawn" : way === "door" ? "it is on its way to the door" : "turned");
   },

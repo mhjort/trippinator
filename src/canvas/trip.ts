@@ -1,6 +1,7 @@
 import type { Point } from "../engine/geometry.ts";
 import { drawPicture, pictureSize, summary, type View } from "../engine/picture.ts";
-import { drawPage, drawStrokes, drawWorld, palette } from "../engine/render.ts";
+import { drawPage, drawStrokes, drawWorld, palette, seenStroke } from "../engine/render.ts";
+import { pageAt } from "../engine/depth.ts";
 import { between } from "../engine/gate.ts";
 import { LOOKS } from "../engine/styles.ts";
 import { path, replay, Session, STEP } from "../engine/session.ts";
@@ -132,7 +133,7 @@ export class Trip {
     if (w.mode === "origin" || (w.mode === "draw" && i.type !== "go") || w.unfinished || w.current) return;
     const what =
       i.type === "down" ? "a drawing" : i.type === "fill" ? "a colour" : i.type === "rub" && i.phase === "start" ? "the eraser" : i.type === "talk" ? `the words "${i.text}"`
-      : i.type === "yes" ? "a yes" : i.type === "go" ? "the birth of the character" : i.type === "fresh" ? "a new start" : i.type === "peek" ? "a look through the glass"
+      : i.type === "yes" ? "a yes" : i.type === "go" ? "the birth of the character" : i.type === "fresh" ? "a new start" : i.type === "deep" ? (i.on ? "the pop-up" : "the flat page") : i.type === "peek" ? "a look through the glass"
       : i.type === "leaf" && i.to >= w.pages.length ? "a new page" : null;
     if (!what) return;
     // An eraser that hit nothing the last time.
@@ -276,7 +277,7 @@ export class Trip {
       drawing: !!w.current, empty: !w.strokes.length,
       canUndo: (w.mode === "draw" && w.canUndo) || this.marks.length > 0, canRedo: (w.mode === "draw" && w.canRedo) || this.left.length > 0,
       last: w.mode === "draw" && w.canUndo ? null : (this.marks.at(-1)?.what ?? null),
-      versions: this.tips.length, page: w.at, pages: w.pages.length, turning: w.turn ? (between(w.pages, w.turn.from, w.at)?.link.way ?? "turn") : null, name: w.name, font: LOOKS[w.style].font,
+      versions: this.tips.length, deep: w.deep, page: w.at, pages: w.pages.length, turning: w.turn ? (between(w.pages, w.turn.from, w.at)?.link.way ?? "turn") : null, name: w.name, font: LOOKS[w.style].font,
     };
   }
   private refresh() {
@@ -343,7 +344,9 @@ export class Trip {
     };
     const at = (e: PointerEvent): Point => {
       const r = canvas.getBoundingClientRect(), round = (n: number) => Math.round(n * 10) / 10;
-      return [round(e.clientX - r.left), round(e.clientY - r.top)];
+      // On a popped-up page, the spot of the story that is under the pointer.
+      const q = pageAt(this.session.world, [e.clientX - r.left, e.clientY - r.top]);
+      return [round(q[0]), round(q[1])];
     };
     const on = (type: string, f: (e: PointerEvent) => void) =>
       canvas.addEventListener(type, f as EventListener, { signal: stop.signal });
@@ -421,7 +424,7 @@ export class Trip {
         if (this.session.tick % 300 === 0) this.session.mark();
       }
       if (!this.premiere) drawWorld(pen, world);
-      if (loop.length > 1) drawStrokes(pen, world, [{ c: 0, p: loop }], 4);
+      if (loop.length > 1) drawStrokes(pen, world, [seenStroke(world, { c: 0, p: loop })], 4);
       this.refresh();
       this.link.send();
       request = requestAnimationFrame(frame);

@@ -1,6 +1,6 @@
 // The camera. A film is a row of pictures, 30 a second, each a function that paints itself on a canvas of 1920 x 1080.
 import { type Point, seeded } from "../engine/geometry.ts";
-import { drawPencil, drawStrokes, drawWorld } from "../engine/render.ts";
+import { drawPencil, drawStrokes, drawWorld, seenStroke } from "../engine/render.ts";
 import type { Sandbox } from "../engine/script.ts";
 import { type Entry, path } from "../engine/session.ts";
 import type { World } from "../engine/world.ts";
@@ -138,8 +138,8 @@ function paintWorld(g: Pen, m: Moment, v: View) {
   g.scale(k, k);
   g.translate(-(v.x - v.w / 2), -(v.y - (v.w * HIGH) / WIDE / 2));
   drawWorld(g, w);
-  if (m.loop && m.loop.length > 1) drawStrokes(g, w, [{ c: 0, p: m.loop }], 4);
-  if (m.pencil) drawPencil(g, w, m.pencil.at, m.pencil.c);
+  if (m.loop && m.loop.length > 1) drawStrokes(g, w, [seenStroke(w, { c: 0, p: m.loop })], 4);
+  if (m.pencil) drawPencil(g, w, seenStroke(w, { c: 0, p: [m.pencil.at] }).p[0], m.pencil.c);
   g.restore();
   g.globalAlpha = 1;
 }

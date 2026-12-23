@@ -125,7 +125,7 @@ test("draw a character with the tools, and bring it to life", { timeout: 60_000 
     await shot("tools-6-more");
     const fits = () => page.evaluate(() => [...document.querySelectorAll("button, textarea")].every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && (!e.closest("nav") || e.scrollWidth <= e.clientWidth + 1); }));
     assert(await fits(), "every button should be on the page and show its whole text");
-    assert.deepEqual(await page.locator(".more [role=group] button").allTextContents(), ["Read the book", "Watch its origin", "Start over"], "nothing steers the character");
+    assert.deepEqual(await page.locator(".more [role=group] button").allTextContents(), ["Read the book", "Pop this page up", "Watch its origin", "Start over"], "nothing steers the character");
     await page.keyboard.press("Escape");
     assert.equal(await page.getByRole("button", { name: "Start over" }).count(), 0, "the menu closes");
     await page.setViewportSize({ width: 390, height: 760 });

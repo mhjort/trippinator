@@ -1,7 +1,8 @@
 // Runs in Chrome: plays a log again and paints every frame of the video. record.ts bundles it and collects the frames.
 import type { Point } from "../src/engine/geometry.ts";
-import { drawPencil, drawStrokes, drawWorld, palette } from "../src/engine/render.ts";
+import { drawPencil, drawStrokes, drawWorld, palette, seenStroke, setBodies } from "../src/engine/render.ts";
 import { type Entry, replay } from "../src/engine/session.ts";
+import { createBodies } from "../src/stage/stage.ts";
 import { fontOf } from "../src/engine/styles.ts";
 import type { World } from "../src/engine/world.ts";
 import { tell } from "../src/film/telling.ts";
@@ -11,6 +12,7 @@ const FPS = 30, WIDE = 1920;
 interface Page { frame: (jpeg: string) => Promise<void> }
 
 async function record(entries: Entry[], limit: number) {
+  setBodies(createBodies());
   const sandbox = await createSandbox(), start = entries[0];
   if (start.kind !== "start") throw new Error("not the beginning of a log");
   const first = entries.find((e) => e.kind === "input" && e.input.type === "resize");
@@ -119,7 +121,7 @@ async function record(entries: Entry[], limit: number) {
       drawWorld(g, w);
       extra?.();
       captions(w, made);
-      if (at) drawPencil(g, w, at, c);
+      if (at) drawPencil(g, w, seenStroke(w, { c: 0, p: [at] }).p[0], c);
     });
 
   let w = replay([start], () => {}, sandbox).session.world;
@@ -136,7 +138,7 @@ async function record(entries: Entry[], limit: number) {
     }
     if (typing !== null && m.typing === null) sentAt = made;
     [w, typing] = [m.w, m.typing];
-    await show(w, m.pencil?.at, m.pencil?.c, () => m.loop && drawStrokes(g, w, [{ c: 0, p: m.loop }], 4));
+    await show(w, m.pencil?.at, m.pencil?.c, () => m.loop && drawStrokes(g, w, [seenStroke(w, { c: 0, p: m.loop })], 4));
     if (made % 6) continue;
     const shot = new OffscreenCanvas(WIDE / 2, canvas.height / 2);
     shot.getContext("2d")!.drawImage(canvas, 0, 0, shot.width, shot.height);

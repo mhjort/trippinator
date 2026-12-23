@@ -289,6 +289,7 @@ export function App({ trip }: { trip: Trip }) {
                 {view.versions > 0 && mode === "live" && <button onClick={pick(async () => setOthers(await trip.versions()))}>What else happened ({view.versions})</button>}
                 {mode === "live" && trip.hasAgent && <button disabled={view.filming === "making"} onClick={pick(trip.askForFilm)}>{view.filming === "making" ? "The film is being made…" : view.hasFilm ? "Make another film" : "Make a film of it"}</button>}
                 {view.hasFilm && <button onClick={pick(trip.watchFilm)}>Watch the film</button>}
+                {mode === "live" && <button onClick={pick(() => trip.input({ type: "deep", on: !view.deep }))}>{view.deep ? "Make this page flat" : "Pop this page up"}</button>}
                 {mode === "live" && <button onClick={pick(() => trip.input({ type: "origin" }))}>Watch its origin</button>}
                 <hr />
                 <button onClick={pick(() => trip.input({ type: "fresh" }))}>Start over</button>

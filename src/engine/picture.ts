@@ -36,6 +36,7 @@ export function summary(w: World) {
     dark: w.dark,
     style: w.style,
     physics: w.physics,
+    popped_up: w.deep,
   };
 }
 

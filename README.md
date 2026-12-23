@@ -44,7 +44,7 @@ Only Claude Code is supported for now.
 
 ## What it is
 
-**Status: milestone 4.** Draw someone, with a simple pen or with brush, fill and mirror, and bring them to life. The agent looks at your drawing, names them, and plays along: it talks, reacts, draws things of its own and remembers the story. Draw more, also on the character itself, or type to it on the page. Meanwhile its helpers invent surprises for your story, which you can take or refuse. The story is a book: the agent turns the page and draws a new place when the story moves on, you can turn and leaf back too, and in the end you can read, print or save it. Things get in the character's way, and what you draw or say is the answer. What you ask for hangs on the page as a balloon until it is there. Draw a door and your character goes in; circle something with the magnifying glass and there is a place inside it. Draw a person, a dog, a car, a boat, a bird, a fish or a snake, and it moves like one. So does what you draw later: the car drives about, the dog trots along. Your character stops to rest, picks things up, sits down on them, and talks with whoever it meets. Undo takes your last move back with everything that came of it, so you can see what else could have happened. Draw a ball and it rolls: your lines are its ramps. The art style follows the story. Everything is logged and can be replayed exactly. Some [sample sessions](docs/sessions.md).
+**Status: milestone 4.** Draw someone, with a simple pen or with brush, fill and mirror, and bring them to life. The agent looks at your drawing, names them, and plays along: it talks, reacts, draws things of its own and remembers the story. Draw more, also on the character itself, or type to it on the page. Meanwhile its helpers invent surprises for your story, which you can take or refuse. The story is a book: the agent turns the page and draws a new place when the story moves on, you can turn and leaf back too, and in the end you can read, print or save it. Things get in the character's way, and what you draw or say is the answer. What you ask for hangs on the page as a balloon until it is there. Draw a door and your character goes in; circle something with the magnifying glass and there is a place inside it. Draw a person, a dog, a car, a boat, a bird, a fish or a snake, and it moves like one. So does what you draw later: the car drives about, the dog trots along. Your character stops to rest, picks things up, sits down on them, and talks with whoever it meets. Undo takes your last move back with everything that came of it, so you can see what else could have happened. Draw a ball and it rolls: your lines are its ramps. The art style follows the story. Now and then a page pops up into 3D: your flat drawing gets a round body, and you go on drawing as before. Everything is logged and can be replayed exactly. Some [sample sessions](docs/sessions.md).
 
 ## Run it from the source
 
@@ -70,10 +70,11 @@ npm run replay -- .trip/<session-id>/events.jsonl
 node scripts/bench.mjs <folder of a running trip>   # 10 moves, about a minute
 ```
 
-`evals/run.sh .trip/eval/1` plays five live sessions with scripted drawings and prints what the agent did. It uses tmux, Chrome and your Claude quota. `TRIP_MODE=long` plays longer ones, `TRIP_MODE=ask` checks that plain requests really happen, and `TRIP_MODE=ideas TRIP_MINUTES=10` answers proposals. `TRIP_MODE=book` turns pages, `TRIP_MODE=game` answers problems, and `TRIP_MODE=ways` draws a door and uses the magnifying glass.
+`evals/run.sh .trip/eval/1` plays five live sessions with scripted drawings and prints what the agent did. It uses tmux, Chrome and your Claude quota. `TRIP_MODE=long` plays longer ones, `TRIP_MODE=ask` checks that plain requests really happen, and `TRIP_MODE=ideas TRIP_MINUTES=10` answers proposals. `TRIP_MODE=book` turns pages, `TRIP_MODE=game` answers problems, `TRIP_MODE=ways` draws a door and uses the magnifying glass, and `TRIP_MODE=deep` asks for 3D.
 
 - `src/engine/`: rig, world, drawing and replay. No browser, no clock, no randomness.
 - `src/canvas/`: the page.
+- `src/stage/`: gives drawings a body on pages that pop up, with three.js.
 - `src/sandbox/`: runs the code of agents' ideas, cut off from everything.
 - `agents/proposer.md`: how a helper writes an idea.
 - `src/server/`: MCP tools, web server, log, and the monitor.

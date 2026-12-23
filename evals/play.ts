@@ -1,5 +1,5 @@
 // Plays one session in Chrome against a running trip and prints what the agent did.
-// Usage: node evals/play.ts <folder of a running trip> <character> [long|ask|ideas|book|game|ways|undo]
+// Usage: node evals/play.ts <folder of a running trip> <character> [long|ask|ideas|book|game|ways|undo|deep]
 // ideas answers every proposal, yes and no in turn, and keeps talking. TRIP_MINUTES sets how long (default 2.5).
 // ask makes five plain requests and takes a picture after each.
 // long adds a refusal, overlapping moves, an accepted idea and a silence. It takes about three minutes.
@@ -188,6 +188,30 @@ if (mode === "book") {
   const saving = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save" }).click();
   await (await saving).saveAs(join(out, "book.html"));
+  console.log(`page errors ${JSON.stringify(errors)}`);
+}
+if (mode === "deep") {
+  // Asks for 3D in its own words, plays on the popped-up page, and asks for a flat one. Does it happen, and how fast?
+  const say = async (text: string) => { await page.getByRole("textbox").fill(text); await page.keyboard.press("Enter"); };
+  const deep = () => page.evaluate(() => (window as any).trip.session.world.deep as boolean);
+  const reached = async (name: string, on: boolean) => {
+    const asked = Date.now();
+    while (Date.now() < asked + 30_000 && (await deep()) !== on) await page.waitForTimeout(100);
+    console.log(`${name}: ${(await deep()) === on ? `after ${((Date.now() - asked) / 1000).toFixed(1)} s` : "NOT done"}`);
+    await page.waitForTimeout(3500);
+    await page.screenshot({ path: join(out, `deep-${name}.png`) });
+  };
+  await say("make this 3D");
+  await reached("asked", true);
+  wait = answer("deep-drawing");
+  await draw(part.object.map(([c, p]): Sketch[number] => [c, p.map(([x, y]): [number, number] => [x - 420, y])]));
+  await wait;
+  await say("make it flat again");
+  await reached("flat", false);
+  await say("let's go into a forest where everything comes out of the paper");
+  await reached("place", true);
+  await page.waitForTimeout(5000);
+  await page.screenshot({ path: join(out, "deep-end.png") });
   console.log(`page errors ${JSON.stringify(errors)}`);
 }
 if (mode === "ideas") {
