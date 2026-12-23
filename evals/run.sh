@@ -2,7 +2,7 @@
 # Plays live sessions side by side, one per character. Uses tmux, Chrome and your Claude quota.
 # TRIP_MODE=long plays three-minute sessions, TRIP_MODE=ask makes plain requests,
 # TRIP_MODE=ideas answers proposals. TRIP_MODEL picks another model.
-# TRIP_PLAYER=story.ts plays stories to make videos of: cat, boat, monster.
+# TRIP_PLAYER=story.ts plays stories to make videos of: cat, boat, monster, tank, whale, ghost.
 # Usage: evals/run.sh <output folder inside a trusted project> [character ...]
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd); mkdir -p "$1"; out=$(cd "$1" && pwd); shift

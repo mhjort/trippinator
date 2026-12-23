@@ -9,6 +9,8 @@ type Line = [colour: number, points: Point[], size?: number];
 interface Sketch { lines: Line[]; fills?: [colour: number, at: Point][] }
 type Step =
   | { draw: Sketch } | { say: string } | { undo: true } | { look: Point | "thing" }
+  /** Nobody does anything. */
+  | { pause: number }
   /** Waits until something is in the way, and draws or says an answer. */
   | { solve: Sketch | string };
 const [INK, RED, BLUE, WHITE, YELLOW, GREEN, BROWN, PINK] = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -90,6 +92,67 @@ const stories: Record<string, { figure: Sketch; steps: Step[] }> = {
       { draw: door },
     ],
   },
+  // A quiet beginning, then a crowd because somebody asks for one.
+  tank: {
+    figure: {
+      lines: [
+        [INK, l([440, 400], [800, 400], [836, 446], [790, 484], [452, 484], [404, 446], [440, 400]), 1.4],
+        [INK, l([530, 400], [548, 322], [690, 322], [712, 400], [530, 400]), 1.4],
+        [INK, l([702, 344], [880, 300], [884, 318], [706, 366], [702, 344]), 1.3],
+        [INK, o(486, 484, 26), 1.3], [INK, o(574, 484, 26), 1.3], [INK, o(662, 484, 26), 1.3], [INK, o(750, 484, 26), 1.3],
+        [INK, o(604, 356, 8, 11)], [INK, o(652, 356, 8, 11)], [RED, c([612, 380], [630, 388], [648, 380])],
+        [INK, l([570, 322], [570, 256]), 1.2], [PINK, o(570, 244, 12)], [PINK, o(552, 256, 11)], [PINK, o(588, 256, 11)],
+      ],
+      fills: [[GREEN, [620, 430]], [GREEN, [576, 384]], [YELLOW, [800, 330]]],
+    },
+    steps: [
+      { say: "she is a tank who would rather grow flowers" },
+      { draw: { lines: [[GREEN, c([960, 574], [954, 520], [964, 470]), 1.4], [YELLOW, o(964, 446, 20), 1.3], [RED, o(964, 408, 15)], [RED, o(1000, 434, 15)], [RED, o(986, 474, 15)], [RED, o(942, 474, 15)], [RED, o(928, 434, 15)]] } },
+      { say: "now a desert with lots of tanks that all shoot at each other" },
+      { pause: 9000 },
+      { say: "she wins by giving every one of them a flower" },
+      { pause: 12_000 },
+    ],
+  },
+  // Pops up into 3D halfway.
+  whale: {
+    figure: {
+      lines: [
+        [INK, c([430, 372], [470, 290], [580, 252], [700, 268], [780, 330], [842, 352], [880, 330]), 1.4],
+        [INK, c([880, 330], [930, 270], [956, 262], [948, 306], [984, 322], [950, 352], [884, 376]), 1.4],
+        [INK, c([884, 376], [820, 436], [700, 474], [560, 468], [466, 432], [430, 372]), 1.4],
+        [INK, o(520, 344, 9, 12)], [INK, c([446, 398], [500, 410], [548, 392])], [INK, c([620, 430], [650, 500], [700, 512], [694, 440]), 1.3],
+        [BLUE, c([590, 246], [586, 200], [552, 178]), 1.3], [BLUE, c([594, 246], [600, 196], [640, 180]), 1.3],
+      ],
+      fills: [[BLUE, [660, 360]], [BLUE, [936, 320]]],
+    },
+    steps: [
+      { say: "he is looking for the sea and has a bus ticket" },
+      { draw: { lines: [[INK, l([300, 574], [300, 420]), 1.5], [YELLOW, l([262, 420], [338, 420], [338, 360], [262, 360], [262, 420]), 1.5], [INK, l([282, 402], [282, 380], [318, 380], [318, 402], [282, 402])], [INK, o(290, 406, 4)], [INK, o(310, 406, 4)]] } },
+      { say: "make it 3D, the sea should come out of the paper" },
+      { draw: { lines: [[RED, l([960, 540], [1090, 540], [1064, 574], [986, 574], [960, 540]), 1.4], [BROWN, l([1024, 540], [1024, 440]), 1.3], [YELLOW, l([1030, 446], [1082, 526], [1030, 526], [1030, 446])]] } },
+      { say: "is anybody waiting for him there?" },
+    ],
+  },
+  // Hardly anything happens, on purpose.
+  ghost: {
+    figure: {
+      lines: [
+        [INK, c([520, 480], [512, 340], [550, 236], [640, 206], [730, 236], [768, 340], [760, 480], [722, 452], [682, 484], [640, 454], [598, 484], [558, 452], [520, 480]), 1.4],
+        [INK, o(604, 312, 13, 19)], [INK, o(680, 312, 13, 19)], [INK, o(642, 366, 11, 8)],
+        [INK, c([516, 366], [470, 350], [446, 316]), 1.3], [INK, c([764, 366], [808, 384], [836, 420]), 1.3],
+      ],
+      fills: [[WHITE, [640, 420]]],
+    },
+    steps: [
+      { say: "she is afraid of the dark" },
+      { draw: { lines: [[YELLOW, l([930, 574], [930, 500], [1000, 500], [1000, 574], [930, 574]), 1.4], [RED, l([916, 500], [965, 452], [1014, 500], [916, 500]), 1.4], [YELLOW, c([965, 556], [948, 534], [965, 514], [982, 534], [965, 556])], [INK, c([950, 452], [965, 430], [980, 452])]] } },
+      { pause: 7000 },
+      { say: "can we turn the page and see who lives in the night?" },
+      { say: "she asks if he is afraid too" },
+      { say: "then they can be afraid together" },
+    ],
+  },
 };
 
 /** With `film`, the first idea is refused, and at the end the film is made, played and saved. */
@@ -104,7 +167,7 @@ await page.waitForTimeout(600);
 
 const world = () => page.evaluate(() => {
   const w = (window as any).trip.session.world;
-  return { problem: !!w.problem && !w.problem.solved, tried: w.problem?.tried ?? 0, busy: !!(w.answer || w.turn || w.leaving || w.beat?.lines.length || w.mood || w.unfinished), tip: w.tip?.settled === false, thing: w.props.at(-1) && [w.props.at(-1).x, w.props.at(-1).y - w.props.at(-1).h / 2, Math.max(w.props.at(-1).w, w.props.at(-1).h) / 2] };
+  return { problem: !!w.problem && !w.problem.solved, tried: w.problem?.tried ?? 0, busy: !!(w.answer || w.turn || w.leaving || w.beat?.lines.length || w.mood || w.unfinished || w.pace.waiting.length), tip: w.tip?.settled === false, thing: w.props.at(-1) && [w.props.at(-1).x, w.props.at(-1).y - w.props.at(-1).h / 2, Math.max(w.props.at(-1).w, w.props.at(-1).h) / 2] };
 });
 /** All at once. The world stands still while somebody draws, so the video can take its time over it. */
 const draw = (s: Sketch, alive: boolean) => page.evaluate(({ s, alive }) => {
@@ -137,6 +200,7 @@ let since = Date.now();
 await page.getByRole("button", { name: "Bring it to life" }).click();
 await settle(since);
 for (const step of story.steps) {
+  if ("pause" in step) { await page.waitForTimeout(step.pause); continue; }
   if ("solve" in step) {
     const end = Date.now() + 25_000;
     let w = await world();
@@ -159,7 +223,15 @@ for (const step of story.steps) {
   else await draw(step.solve, true);
   await settle(since);
 }
-await page.waitForTimeout(3500);
+// No story ends on an open question.
+for (let calm = 0, end = Date.now() + 60_000; calm < 5000 && Date.now() < end; calm += 200) {
+  await page.waitForTimeout(200);
+  if (!(await world()).tip) continue;
+  await page.waitForTimeout(2200);
+  await answerIdea();
+  await settle(Date.now(), 6000, 14_000);
+  calm = 0;
+}
 await page.evaluate(() => { const { session, link } = (window as any).trip; session.mark(); link.send(); });
 await page.waitForTimeout(500);
 if (filming) {

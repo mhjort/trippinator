@@ -284,7 +284,7 @@ The drawing may be a person, an animal, a car, a ship, something that flies, a s
 
 - **Friends come along.** Up to three who live or have joined the character come to the new page, through a door or when the page is turned, with the same numbers. They stay on the old page as well, as the character does. The agent can leave them behind with `alone`. Through a magnifying glass the character goes by itself. Old logs have no `company`, so they replay as before.
 - **Videos are made from the log** (`npm run record -- <events.jsonl> <video.mp4>`): the story is played again in Chrome, frame by frame, and ffmpeg packs it. So any session can become a video afterwards, in 1080p and without a dropped frame. Lines that took no time in the log are drawn at the speed of a hand, and words are typed. There is no sound yet.
-- `evals/story.ts` plays three stories live, for `videos/`. The human side is a script; every word of the agent is its own, and nothing is cut.
+- `evals/story.ts` plays six stories live, for `videos/`. The human side is a script; every word of the agent is its own, and nothing is cut out. A story that did not end well is played again. Two recordings (cat, ghost) stop a few seconds early, before an offer that nobody answered.
 - Videos are in Git LFS. `.lfsconfig` leaves them out when somebody clones the repository, because installing the plugin is a clone.
 
 ## 21. The film
@@ -300,7 +300,7 @@ The drawing may be a person, an animal, a car, a ship, something that flies, a s
 
 Captions on drawn pages have paper around the letters, because the agent does draw behind them, whatever it is told.
 
-**Still open.** In the first three live sessions one film was made, in 40 seconds. In the other two a safety classifier stopped the documentarian after it had read the material, without saying why. Milestone 5 is not done until three different sessions have their films.
+**Still open.** In the first three live sessions one film was made, in 40 seconds. In the other two a safety classifier stopped the documentarian after it had read the material, without saying why. Milestone 5 is not done until three different sessions have their films. (23 December: two more sessions were played, and both got their film at the first try, after 36 and 37 seconds.)
 
 **When there is no film**, the agent says so with `film_failed`, and the page asks the person whether to try again. The agent never tries again by itself, since a refusal may have a reason. If no answer comes at all, the page stops waiting after six minutes. A finished film stays in the menu, so "Later" is not "never".
 
@@ -346,3 +346,34 @@ The first one to play with a page that had popped up said: the world is 3D, but 
 - Stories begin with `roams` in the log. Those without it replay and look exactly as before, which was compared for five real ones.
 
 The same game showed an older mistake: several treasures were spread 450 pixels apart, also on a drawn page, which has edges. The third sausage lay 400 pixels outside, where nobody could find it. Now they share the room that is left.
+
+## 24. Room and silence
+
+The person who plays most said: there is too much noise on a page, the reader cannot follow the story, and pauses matter. The log of their last game agreed. Lines came as little as 2.4 seconds apart, up to eight things of the agent stood about, and thunder struck eight times in 139 seconds. The storyteller had the rule "add exactly one new thing per turn" all along. It could not see the sum of its own lines, the helpers' ideas and what the world does by itself.
+
+**So the canvas keeps the calm, and the prompt only explains it** (`src/engine/pace.ts`):
+
+- **What nobody asked for waits its turn**: until the last line has been read (4 to 7 seconds, by its length), a talk is over, and some silence has followed. Of two lines that wait only the newer is said, and none is said late.
+- **The person never waits.** An answer to them, or what they asked for, comes at once. The server knows, because the tools carry the number of the move or the wish.
+- **What belongs to a line comes with it**: "The dragon arrives", and there it is.
+- **A page has room for two things of the agent.** A problem, a creature, a hunt or an idea takes one place each. On a full page the tool says no, and what is there. What the person draws or asks for does not count against them. `act` can `clear` things, never those of the person.
+- **By itself, once a page**: one thunder, one talk, one offer, each only when it is quiet.
+- A backdrop has 14 strokes at most.
+- **Chaos on request**: `crowded` belongs to the page. Then there are many things, but still not many speeches.
+- All of it runs on the clock of the world, so replays and undo are exact. Stories begin with `paced` in the log; those without it play as before.
+
+**The director** (`agents/director.md`) looks at a page from behind, when it is full or much has happened and the person is doing nothing: at most once a page and once a minute. It can clear, switch off, call a silence, or leave a note, which reaches the storyteller with the result of its next tool. It cannot touch what the person drew or asked for, nor an open problem, and it comes too late when the page has been turned. `TRIP_DIRECTOR=off` leaves it out.
+
+**Check: live sessions on Sonnet 5.6** with a scripted person, before and after (`TRIP_MODE=pace`, measured with `scripts/pace.ts`):
+
+| | before, 3 stories | after, 4 stories |
+|---|---|---|
+| Shortest time before a line nobody asked for | 0.7 s | 4.2 s |
+| Such lines after less than 4 seconds | 8 of 25 | 0 of 21 |
+| Most things of the agent on a page nobody wanted crowded | 7 | 2 |
+| Strokes in a backdrop | 9 to 17 | 7 to 11 |
+| Answers to the person, in the middle / longest | 4.2 / 14.6 s | 5.1 / 12.5 s |
+
+- **"Lots of tanks" was first lost.** The storyteller left the battle to a helper, and the desert stayed empty for 103 seconds. Now it has to drop the crowd itself. In three more games 7 to 8 tanks were there about 9 seconds after the words. In these games 2 of 34 unasked lines came after about a second: one was an answer to the person after all, the other a page that turned too early, which has been corrected since. Where the person had asked for targets, up to 6 things stood on the page.
+- **The director is quick and careful**: 4 to 8 seconds, and most often it changes nothing. In twelve looks it switched off one idea, called two silences and left seven notes. Whether the notes make a story better has not been measured.
+- Answers took a little longer in these few stories. What part of that is chance is not known.
