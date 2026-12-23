@@ -396,6 +396,7 @@ mcp.registerTool(
           treasure: z.boolean().default(false).describe("The character picks it up when it gets there, and it counts towards the goal."),
           depth: z.enum(["near", "far"]).optional().describe("Only on a popped-up page: right at the front, or far back where it is small and the character has to walk to it."),
           moves_as: z.enum(FORMS).optional().describe("If it is alive or drives: then it moves about near the character."),
+          ride: z.boolean().default(false).describe("The character gets in or on at once, and stays there. For a boat, a horse, a sledge. Draw it facing right, 150 to 200 large."),
         })
         .optional(),
     }),
@@ -423,7 +424,7 @@ mcp.registerTool(
     if (emote) inputs.push({ type: "emote", emote, ...asked });
     if (drop) {
       const strokes = drop.strokes.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, p: pointsOf(s) }));
-      inputs.push({ type: "drop", strokes, size: drop.size, where: drop.where, count: drop.count, treasure: drop.treasure, form: drop.moves_as, ...(drop.depth && { depth: drop.depth }), ...asked });
+      inputs.push({ type: "drop", strokes, size: drop.size, where: drop.where, count: drop.count, treasure: drop.treasure, form: drop.moves_as, ...(drop.depth && { depth: drop.depth }), ...(drop.ride && { ride: true }), ...asked });
     }
     if (!inputs.length) return { ...text("Nothing to do."), isError: true };
     doOnPage(...inputs, ...fulfil(wish));
@@ -437,12 +438,14 @@ mcp.registerTool(
     _meta,
     description:
       "The character stops walking and does something with a thing, or talks with it. It goes there by itself first. " +
-      "look: a close look. pick_up: lifts it onto its head and carries it for a while. put_down. push: shoves it along. sit: on the thing, or on the ground without one. " +
+      "look: a close look. pick_up: lifts it onto its head and carries it for a while. put_down. push: shoves it along. sit: for a moment, on the thing or on the ground. " +
+      "ride: it gets in or on, and stays there: into a boat or a car, onto a horse, a reindeer, a bird, a sledge, a cloud. The thing carries it from then on, also to new pages, until get_off. " +
       "hug. talk: they stand face to face and the lines appear one after another in speech balloons; without a thing it talks to itself. rest: a pause. " +
       "To answer an open problem use try_answer instead; talking with somebody is possible all the time.",
     inputSchema: z.strictObject({
       how: z.enum(DEEDS),
-      thing: z.number().int().optional().describe("Its number, from the move or from look."),
+      thing: z.number().int().optional().describe("Its number, from the move or from look. For ride you may leave it out: then it is the newest boat, car or animal."),
+      moves_as: z.enum(FORMS).optional().describe("For ride, when the thing does not live yet or was taken for something else: ship for a boat, car, animal, flyer."),
       lines: z
         .array(z.strictObject({ who: z.enum(["character", "thing"]), text: z.string().min(1).max(60) }))
         .max(6).optional()
@@ -450,10 +453,16 @@ mcp.registerTool(
       wish,
     }),
   },
-  async ({ how, thing, lines, wish }) => {
-    if (thing === undefined && !["talk", "sit", "rest", "put_down"].includes(how)) return { ...text(`To ${how.replace("_", " ")}, it needs a thing.`), isError: true };
+  async ({ how, thing, lines, moves_as, wish }) => {
+    if (thing === undefined && !["talk", "sit", "rest", "put_down", "ride", "get_off"].includes(how)) return { ...text(`To ${how.replace("_", " ")}, it needs a thing.`), isError: true };
     if (how === "talk" && !lines?.length) return { ...text("A talk needs lines."), isError: true };
-    doOnPage({ type: "interact", how, thing, lines, ...(wish !== undefined && { asked: true }) }, ...fulfil(wish));
+    if (how === "ride") {
+      const s = await stage();
+      if (!s.page_coming && !(thing === undefined ? s.carriers : s.all).some((id) => thing === undefined || id === thing))
+        return { ...text(`Not done: there is ${thing === undefined ? "nothing to ride on" : `no thing ${thing}`} on this page. Here are: ${s.all.join(", ") || "no things"}. Draw one with act: drop with ride, and the wish if they asked for it. Do not say that it is aboard before it is.`), isError: true };
+      if (!s.rides) return { ...text("Not done: this story began before riding was possible."), isError: true };
+    }
+    doOnPage({ type: "interact", how, thing, lines, ...(moves_as && { form: moves_as }), ...(wish !== undefined && { asked: true }) }, ...fulfil(wish));
     return told("done");
   },
 );

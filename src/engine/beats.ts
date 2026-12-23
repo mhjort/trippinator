@@ -5,9 +5,10 @@ import type { Act, Hero } from "./hero.ts";
 import { calmFor } from "./pace.ts";
 import { apart } from "./roam.ts";
 import { sides } from "./depth.ts";
+import { board, getOff, rideable } from "./ride.ts";
 import type { Prop, World } from "./world.ts";
 
-export const DEEDS = ["look", "pick_up", "put_down", "push", "sit", "hug", "talk", "rest"] as const;
+export const DEEDS = ["look", "pick_up", "put_down", "push", "sit", "hug", "talk", "rest", "ride", "get_off"] as const;
 export type Deed = (typeof DEEDS)[number];
 /** Without a text it is a scribble: one sees that they talk, but not what about. */
 export interface Line { who: "character" | "thing"; text: string | null }
@@ -25,7 +26,7 @@ export interface Beat {
   from?: Point;
 }
 
-const LASTS: Record<Deed, number> = { look: 2.4, pick_up: 1.4, put_down: 1.1, push: 2.6, sit: 4.6, hug: 2.4, talk: 0, rest: 3.4 };
+const LASTS: Record<Deed, number> = { look: 2.4, pick_up: 1.4, put_down: 1.1, push: 2.6, sit: 4.6, hug: 2.4, talk: 0, rest: 3.4, ride: 0.7, get_off: 0 };
 const SCRIBBLE = 1.3;
 /** Seconds until it meets the same thing again, and between two moments of its own. */
 const AGAIN = 50, BREATH = 3.5;
@@ -48,6 +49,13 @@ export function begin(w: World, how: Deed, thing: Prop | null, lines: Line[] = [
   const h = w.hero;
   if (!h || w.away || w.answer || w.leaving || w.origin) return;
   const open = w.problem && !w.problem.solved ? w.problem.prop : null, now = w.beat;
+  if (how === "get_off") return getOff(w);
+  if (w.rides) {
+    // On a boat or a horse one does not sit for a moment. One goes somewhere.
+    if (how === "sit" && thing && rideable(thing)) how = "ride";
+    if (w.riding && how === "ride" && w.riding.thing === thing) return;
+    if (w.riding && (how === "push" || how === "ride" || (how === "sit" && thing) || (how === "pick_up" && thing === w.riding.thing))) getOff(w, true);
+  }
   // The words for a talk that has begun already.
   if (how === "talk" && now?.how === "talk" && now.thing === thing) {
     now.lines = lines;
@@ -58,6 +66,7 @@ export function begin(w: World, how: Deed, thing: Prop | null, lines: Line[] = [
   if (now) stop(w);
   if (how === "put_down") thing = w.carried?.thing ?? null;
   if (thing && thing === open && how !== "talk" && how !== "hug") how = "look";
+  if ((h.roll || thing?.treasure) && how === "ride") how = "look";
   if (h.roll && how !== "talk") how = thing ? "look" : "rest";
   if (!thing && how !== "talk" && how !== "rest" && how !== "sit") return;
   if (how === "talk" && !lines.length) lines = Array.from({ length: thing ? 6 : 2 }, (_, i) => ({ who: thing && i % 2 ? "thing" : "character", text: null }));
@@ -116,7 +125,7 @@ function ownIdea(w: World, h: Hero) {
     const gap = (o.x - h.x) * h.face - o.w / 2 - half;
     // With room all around it, it goes over to what is near.
     if (o.free || o.y < w.G || gap > (w.roams ? 150 : 26) || gap < 0 || apart(w, o) > 110 || w.T < (o.due ?? 0)) continue;
-    return begin(w, !w.carried && o.h < tall * 0.5 && o.w < half * 2.2 ? "pick_up" : "look", o, [], true);
+    return begin(w, !w.carried && !w.riding && o.h < tall * 0.5 && o.w < half * 2.2 ? "pick_up" : "look", o, [], true);
   }
   if (w.T > w.restAt) begin(w, "rest", null, [], true);
 }
@@ -146,7 +155,7 @@ export function stepBeat(w: World, dt: number) {
     const far = Math.abs(o!.x - h.x), reach = half + o!.w / 2 + (b.how === "talk" ? 34 : b.how === "hug" ? -4 : 6);
     face();
     h.act = o!.vy ? "stand" : "walk";
-    w.haste = 1.35;
+    w.haste = b.how === "ride" ? 1.9 : 1.35;
     if ((o!.vy || h.air || far > reach + 6 || apart(w, o!)) && t < 7) return;
     Object.assign(b, { phase: "do", since: w.T, side: o!.x >= h.x ? 1 : -1, from: [o!.x, o!.y] });
     return void (h.act = "stand");
@@ -199,6 +208,13 @@ export function stepBeat(w: World, dt: number) {
     if (edge) return stop(w);
     Object.assign(o!, { x: next, sq: Math.sin(t * 14) * 0.02 });
   }
+  if (b.how === "ride") {
+    const v = smooth(u);
+    h.x += (o!.x - h.x) * v;
+    w.perch = o!.h * 0.4 * v + Math.sin(Math.min(1, u) * Math.PI) * 60;
+    if (u >= 1) (stop(w), board(w, o!), (h.act = "walk"));
+    return;
+  }
   if (b.how === "sit" || b.how === "rest") {
     const on = b.how === "sit" && o && o.h < w.H * 0.4 && !o.body ? o : null;
     if (on) {
@@ -225,7 +241,7 @@ export function stepBeat(w: World, dt: number) {
 
 /** The pose, on top of how it stands or walks. */
 export function hold(h: Hero) {
-  if (h.air || h.roll) return;
+  if ((h.air && !h.rides) || h.roll) return;
   if (h.lean) h.tilt += h.lean;
   if (h.sits) {
     h.sq = Math.max(h.sq, (h.legs ? 0.04 : 0.16) * h.sits);

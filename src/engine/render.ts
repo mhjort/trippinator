@@ -1,4 +1,5 @@
 // Draws a world. Never changes it: the same world always gives the same picture.
+import { hullNow } from "./ride.ts";
 import { box, jitter, mod, oval, type Point, sharp, type Stroke } from "./geometry.ts";
 import { type Hero, posed } from "./hero.ts";
 import { fold, layout, MOODS, type Scene, SKETCH, TURN } from "./pages.ts";
@@ -268,6 +269,20 @@ export function drawHero(g: Pen, w: World, h: Hero, shadow = true) {
   g.restore();
   drawTraces(g, w, h);
 }
+/** The character. Inside a boat its legs are hidden, even when the boat is only an outline. */
+function drawRider(g: Pen, w: World, h: Hero, shadow: boolean) {
+  const hull = hullNow(w);
+  if (!hull) return drawHero(g, w, h, shadow);
+  g.save();
+  g.beginPath();
+  for (const [x, y] of [[-w.W, -w.H], [w.W * 2, -w.H], [w.W * 2, w.H * 2], [-w.W, w.H * 2]]) g.lineTo(x, y);
+  g.closePath();
+  hull.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])));
+  g.closePath();
+  g.clip("evenodd");
+  drawHero(g, w, h, shadow);
+  g.restore();
+}
 /** The sea around a ship, and the smoke behind a car. */
 export function drawTraces(g: Pen, w: World, h: Hero) {
   if (h.state !== "live" || h.air) return;
@@ -510,7 +525,7 @@ function drawLabels(g: Pen, w: World) {
     g.textAlign = "center";
     g.fillStyle = palette(w).ink;
     // Below the water, where one can read it.
-    g.fillText(w.name, h.x, (w.wide && !h.air ? Math.max(w.G - 200, h.y + (h.alt ?? 0) * h.k) : w.G) + 34 + (h.form === "ship" ? depth(h) : 0));
+    g.fillText(w.name, h.x, (w.riding ? w.riding.thing.y + (w.riding.thing.body?.form === "ship" ? 14 : 0) : w.wide && !h.air ? Math.max(w.G - 200, h.y + (h.alt ?? 0) * h.k) : w.G) + 34 + (h.form === "ship" ? depth(h) : 0));
   }
   const e = w.emote;
   if (e) {
@@ -805,8 +820,8 @@ function drawDeep(g: Pen, w: World) {
       ? c.project([W / 2 + (x + Math.cos(i * 0.2618) * k - W / 2) * small(z), G + 4], z + Math.sin(i * 0.2618) * k * 0.55 * c.amount)
       : c.project([x + Math.cos(i * 0.2618) * k, G + 4], z + Math.sin(i * 0.2618) * k * 0.55 * c.amount)));
   };
-  for (const o of w.props) if (!o.held) shade(o.x, o.y - (o.body?.alt ?? 0), o.w * (o.k ?? 1) * 0.45, lane(w, o));
-  if (hero) shade(hero.x, hero.y - (hero.alt ?? 0), hero.w * hero.k * 0.42, depthOf(w, hero));
+  for (const o of w.props) if (!o.held || o === w.riding?.thing) shade(o.x, o.y - (o.body?.alt ?? 0), o.w * (o.k ?? 1) * 0.45, lane(w, o));
+  if (hero && !w.riding) shade(hero.x, hero.y - (hero.alt ?? 0), hero.w * hero.k * 0.42, depthOf(w, hero));
   const mate = w.mate && w.on.has("mate") ? w.mate : null;
   if (mate) shade(mate.x, mate.y, mate.w * mate.k * 0.42, w.wide ? depthOf(w, mate) : -30);
 
@@ -814,7 +829,7 @@ function drawDeep(g: Pen, w: World) {
   const alpha = Math.min(1, c.amount * 4), solid = !!bodies?.ready();
   if (!solid || alpha < 1) {
     const all = w.props.map((o) => ({ z: lane(w, o), m: stand(lane(w, o), o.x), draw: () => drawProp(g, w, o, false) }));
-    if (hero) all.push({ z: depthOf(w, hero), m: story, draw: () => drawHero(g, w, hero, false) });
+    if (hero) all.push({ z: depthOf(w, hero), m: story, draw: () => drawRider(g, w, hero, false) });
     if (w.wide) all.sort((a, b) => a.z - b.z);
     for (const { m, draw } of all) on(m, draw);
   }
@@ -884,8 +899,10 @@ export function drawPage(g: Pen, w: World) {
     drawStrokes(g, w, begun, PEN);
   }
   if (w.mode === "live" && w.hero?.state === "live") for (const p of w.ideas) if (w.on.has(p.id)) p.back?.(g, w);
-  for (const o of w.props) drawProp(g, w, o);
-  if (w.hero && w.mode === "live" && !w.away) drawHero(g, w, w.hero);
+  const r = w.riding, on = r?.thing;
+  for (const o of w.props) if (o !== on || !r?.hull) drawProp(g, w, o);
+  if (w.hero && w.mode === "live" && !w.away) drawRider(g, w, w.hero, !r);
+  if (on && r?.hull) drawProp(g, w, on);
   drawIdeas(g, w);
   drawOverlay(g, w);
   drawStrokes(g, w, w.pending, PEN, 60);

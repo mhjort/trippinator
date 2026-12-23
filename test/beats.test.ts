@@ -113,7 +113,7 @@ test("the agent can ask for everything, with anything, on every page and by ever
     put({ type: "form", form });
     const things = [add([o(300, 400, 20)]), add(car), add([l([250, 400], [250, 200], [330, 200], [330, 400], [250, 400])])];
     for (const thing of things)
-      for (const how of DEEDS) {
+      for (const how of DEEDS.filter((d) => d !== "ride" && d !== "get_off")) { // those are in ride.test.ts
         put({ type: "interact", how, thing: thing.id, ...(how === "talk" && { lines }) });
         if (how !== "put_down" && !(how === "pick_up" && w.carried?.thing === thing)) assert(w.beat, `${form} ${how}`);
         const name = `${form} ${how} ${thing.id}`, b = w.beat;

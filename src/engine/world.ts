@@ -8,6 +8,7 @@ import { fillAt, filled, mirrored, smooth, taper, touched } from "./paint.ts";
 import { MOODS, MOST_PAGES, type Page, type Scene, TURN } from "./pages.ts";
 import { type Answer, type Outcome, type Problem, stepProblem, type Use } from "./problem.ts";
 import { type Leaving, type Lens, linkTo, look, stepGate, type Way } from "./gate.ts";
+import { afterRide, beforeRide, board, getOff, pull, type Ride, rideable } from "./ride.ts";
 import { carry, type Form, guessForm, PACE, shapeAs } from "./form.ts";
 import { begin, type Beat, type Deed, hold, letGo, type Line, stepBeat, stop } from "./beats.ts";
 import { embody, guessLife, linesOf, stepLife } from "./life.ts";
@@ -32,13 +33,13 @@ export type Input =
   | { type: "undo" }
   | { type: "redo" }
   /** `roll`: a round character is a ball. Older logs do not have it. */
-  | { type: "go"; roll?: boolean; forms?: boolean; lively?: boolean; acts?: boolean; company?: boolean; roams?: boolean; paced?: boolean }
+  | { type: "go"; roll?: boolean; forms?: boolean; lively?: boolean; acts?: boolean; company?: boolean; roams?: boolean; paced?: boolean; rides?: boolean }
   /** The person has finished drawing: no need to wait for one more stroke. */
   | { type: "done" }
   /** What the drawing is: a car, a ship, a bird. */
   | { type: "form"; form: Form }
   /** The character stops for something: picks it up, looks at it, talks with somebody. */
-  | { type: "interact"; how: Deed; thing?: number; lines?: Line[]; asked?: boolean }
+  | { type: "interact"; how: Deed; thing?: number; form?: Form; lines?: Line[]; asked?: boolean }
   /** What a thing in the world is. Null: only a thing, which stands still. */
   | { type: "enliven"; thing: number; form: Form | null }
   | { type: "physics"; on: boolean }
@@ -67,7 +68,7 @@ export type Input =
   /** Nothing that nobody asked for happens for some seconds. */
   | { type: "hush"; seconds: number }
   /** Points run from 0 to 100, with 100 at the ground. */
-  | { type: "drop"; strokes: Stroke[]; size: number; where: "ahead" | "behind"; count?: number; treasure?: boolean; form?: Form; depth?: "near" | "far"; asked?: boolean }
+  | { type: "drop"; strokes: Stroke[]; size: number; where: "ahead" | "behind"; count?: number; treasure?: boolean; form?: Form; depth?: "near" | "far"; ride?: boolean; asked?: boolean }
   /** Strokes are numbered from 1, as in the labelled picture. */
   | { type: "fix_rig"; changes: { stroke: number; part: Part }[] }
   /** New lines on the character. Points are percentages of the character picture. */
@@ -156,6 +157,8 @@ export interface Prop {
   owner?: string;
   /** When it came, and since when it is leaving. */
   born?: number;
+  /** The size it grows to when somebody rides on it. */
+  size?: number;
   /** The person asked for it. */
   asked?: boolean;
   gone?: number;
@@ -206,7 +209,7 @@ export function frame(strokes: Stroke[], size: number) {
 /** What belongs to a page and stays behind when it is turned. The rest, such as the character's looks, is shared. */
 const LEAF = [
   "hero", "props", "drawn", "pan", "grow", "emote", "mood", "ideas", "on", "accepted", "refused", "nextOffer",
-  "mate", "trail", "egg", "bird", "cloud", "hopAt", "storm", "nextStorm", "problem", "answer", "style", "physics", "deep", "pop", "stroll", "crowded", "offered", "stormed", "talked",
+  "mate", "trail", "egg", "bird", "cloud", "hopAt", "storm", "nextStorm", "problem", "answer", "style", "physics", "deep", "pop", "stroll", "crowded", "offered", "stormed", "talked", "riding",
 ] as const;
 
 export const PEN = 6;
@@ -332,6 +335,10 @@ export class World {
   /** What it has stopped for, and what it carries. See beats.ts. */
   beat: Beat | null = null;
   carried: { thing: Prop; until: number } | null = null;
+  /** Can it ride on things for as long as it likes? Not in old logs. Then: on what, and on what as soon as it can. See ride.ts. */
+  rides = false;
+  riding: Ride | null = null;
+  boarding: { thing: Prop; until: number } | null = null;
   /** Does it stop by itself, too? Not in old logs. Then: not before this time, and when it next takes a rest. */
   acts = false;
   /** Do friends come along to a new page? Not in old logs. */
@@ -440,6 +447,7 @@ export class World {
         this.company = !!i.company;
         this.wide = !!i.roams;
         this.paced = !!i.paced;
+        this.rides = !!i.rides;
         // First somebody is born, and one looks at them.
         this.pace.quiet = this.T + 6;
         this.breathe = this.T + 4;
@@ -449,6 +457,13 @@ export class World {
         this.born();
         return;
       case "interact": {
+        if (i.how === "ride") {
+          // Without a number: the newest thing that carries somebody.
+          const o = i.thing === undefined ? this.props.findLast(rideable) : this.props.find((o) => o.id === i.thing);
+          if (!o || !this.rides || this.mode !== "live") return;
+          if (i.form && o.body?.form !== i.form) this.enliven(o, i.form);
+          return this.ride(o);
+        }
         const o = i.thing === undefined ? null : this.props.find((o) => o.id === i.thing);
         if (o === undefined || this.hero?.state !== "live" || this.mode !== "live") return;
         if (o) o.met = true;
@@ -566,6 +581,7 @@ export class World {
 
   private tryAnswer({ thing: id, use, outcome, works, line, after }: Extract<Input, { type: "answer" }>) {
     if (this.mode !== "live" || !this.unsolved) return;
+    if (this.riding && (use === "ride" || (id && id === this.riding.thing.id))) getOff(this, true);
     const own = this.props.filter((o) => o !== this.problem!.prop && !o.held);
     const thing = use === "talk" ? null : ((id ? own.find((o) => o.id === id) : own.findLast((o) => o.by === "human")) ?? null);
     for (const o of this.props) if (o === this.answer?.thing) o.held = undefined;
@@ -574,10 +590,16 @@ export class World {
     this.speak(line);
   }
 
+  /** It goes there and gets on, now or as soon as it has its hands free. */
+  ride(thing: Prop) {
+    if (this.answer || this.leaving || this.turn || this.hero?.state !== "live") this.boarding = { thing, until: this.T + 15 };
+    else begin(this, "ride", thing);
+  }
+
   /** They shrink and are gone. What the person drew stays, and so does an open problem. */
   private clear(things: number[]) {
     const open = this.problem && !this.problem.solved ? this.problem.prop : null;
-    for (const o of this.props) if (things.includes(o.id) && o.by === "agent" && o !== open && o !== this.answer?.thing) o.gone ??= this.T;
+    for (const o of this.props) if (things.includes(o.id) && o.by === "agent" && o !== open && o !== this.answer?.thing && o !== this.riding?.thing) o.gone ??= this.T;
   }
   private stepLeaving() {
     const left = (o: Prop) => o.gone !== undefined && (this.calm || this.T - o.gone > 0.7);
@@ -612,13 +634,15 @@ export class World {
   /** They stay on the page they come from as well, as the character does, and keep their numbers. */
   private arrive(friends: Prop[], k: number) {
     const h = this.hero!;
-    friends.forEach((o, i) => {
+    return friends.map((o, i) => {
       const wide = o.w * k, x = Math.max(wide / 2 + 8, Math.min(this.W - wide / 2 - 8, h.x - h.face * ((h.w * h.k + wide) / 2 + 20 + i * 60)));
       const ss = o.ss.map((s) => ({ ...s, p: s.p.map((q): Point => [x + q[0] * k, this.G + q[1] * k]) })), from: Drawn = { ss, pan: 0, by: o.by, form: o.body?.form };
       const c = Object.assign(this.addProp(ss), { id: o.id, x, y: this.G, vy: 0, by: o.by, from, follows: o.follows, free: o.free, met: true });
       this.things--; // it has its old number
       this.drawn.push(from);
       if (o.body) this.enliven(c, o.body.form!);
+      if (o.asked) c.asked = true;
+      return c;
     });
   }
   leave() {
@@ -725,6 +749,7 @@ export class World {
       this.pop = this.stroll = null;
       this.crowded = this.stormed = false;
       this.offered = this.talked = 0;
+      this.riding = this.boarding = null;
       this.place();
     }
     this.ideas.push(...waiting);
@@ -755,11 +780,14 @@ export class World {
     const door = link?.way === "door" ? this.props.find((o) => o.id === how.thing) : undefined;
     if (door && !this.leaving && !this.away && !this.calm && this.pages.length < MOST_PAGES) {
       // First it has to get there. The page opens when it has gone in.
-      this.leaving = { page, door, since: this.T, phase: "walk", k: 1, x: 0, y: door.y };
+      const mount = this.riding && this.riding.thing !== door ? this.riding.thing : undefined;
+      getOff(this, true);
+      this.leaving = { page, door, since: this.T, phase: "walk", k: 1, x: 0, y: door.y, ...(mount && { mount }) };
       this.answer = this.mood = null;
       if (door.held) door.held = undefined;
       return;
     }
+    const way = link?.way ?? "turn", mount = way === "turn" || way === "door" ? (this.riding?.thing ?? this.leaving?.mount) : undefined;
     this.leaving = null;
     if (door && this.problem && !this.problem.solved) {
       // Whoever has left through a door has left the problem behind, too.
@@ -785,7 +813,7 @@ export class World {
       if (scene.hero.doing === "walk") this.hero!.act = act;
     } else {
       if (this.pages.length >= MOST_PAGES) return;
-      const friends = this.friends(page, link?.way ?? "turn"), was = this.hero!.goal;
+      const friends = this.friends(page, way).filter((o) => o !== mount), was = this.hero!.goal;
       const along = this.ideas.filter((p) => bring.includes(p.id) && this.on.has(p.id));
       this.pages.push({ scene: drawn, lines: [], kept: null, ...(link && { link: { page: this.at, ...link } }) });
       this.goTo(this.pages.length - 1);
@@ -800,6 +828,8 @@ export class World {
         Object.assign(o, { x: this.hero!.x, y: this.G, vy: 0, free: true, by: "agent" });
       }
       if (!this.away) this.arrive(friends, this.hero!.goal / was);
+      // What it rides on comes along, even when nobody else does.
+      if (mount && !mount.owner && !this.away) board(this, this.arrive([mount], (this.hero!.goal / was) * (mount.k ?? 1))[0]);
       for (const p of along) {
         if (p instanceof ScriptIdea) this.ideas.push(p.copy());
         this.accepted.push(p.id);
@@ -836,7 +866,7 @@ export class World {
     }
   }
 
-  private drop({ strokes, size, where, count = 1, treasure = false, form, depth, asked }: Extract<Input, { type: "drop" }>) {
+  private drop({ strokes, size, where, count = 1, treasure = false, form, depth, ride, asked }: Extract<Input, { type: "drop" }>) {
     const h = this.hero;
     if (this.mode !== "live" || !h) return;
     const k = size / 100, first = h.x + h.face * this.W * (where === "ahead" ? 0.35 : -0.25);
@@ -851,6 +881,7 @@ export class World {
       if (this.wide && this.scene) this.keepIn(o, n, count);
       if (this.roams) from.z = o.z = reached(this, treasure || !!depth, depth);
       if (form && !treasure) this.enliven(o, form);
+      if (ride && !n && !treasure && this.rides) this.boarding = { thing: o, until: this.T + 15 };
     }
     if (treasure && this.goal) this.goal.total += count;
   }
@@ -1291,7 +1322,7 @@ export class World {
     this.pop = null;
     this.physics = this.isBorn = false;
     this.form = null;
-    this.lens = this.leaving = this.beat = this.carried = null;
+    this.lens = this.leaving = this.beat = this.carried = this.riding = this.boarding = null;
     this.restyle = null;
     this.problem = this.answer = null;
     this.name = "";
@@ -1439,8 +1470,11 @@ export class World {
       stepBeat(this, dt);
     }
     if (this.hero && this.mode === "live" && !this.still) {
+      if (live && this.rides && !this.origin) beforeRide(this, dt);
       this.stepHero(this.hero, dt);
+      if (this.riding) Object.assign(this.hero, { bob: 0, tilt: 0, alt: 0, sq: Math.min(this.hero.sq, 0.03) });
       hold(this.hero);
+      afterRide(this);
     }
     if (live && !this.origin) stepGate(this, dt);
     this.stepPose();
@@ -1639,7 +1673,8 @@ export class World {
     }
     h.k += (h.goal * (h === this.hero ? (this.wish("size") ?? 1) : 1) - h.k) * Math.min(1, dt * 6);
     h.sq *= Math.exp(-dt * 9);
-    const half = (h.w * h.k) / 2;
+    const on = h === this.hero ? this.riding : null, floor = on ? G - this.perch : G;
+    const half = Math.max((h.w * h.k) / 2, on ? (on.thing.w * (on.thing.k ?? 1)) / 2 : 0);
     if (h.state === "fall") {
       h.vy += gravity * dt;
       h.y += h.vy * dt;
@@ -1650,13 +1685,13 @@ export class World {
     if (h.roll) h.roll = undefined;
     const panic = h.act === "panic", dance = h.act === "dance", stand = h.act === "stand";
     h.t += dt * (panic ? 22 : dance ? 9 : stand ? 2.5 : 8.5);
-    const speed = (this.wish("speed") ?? 1) * (h === this.hero ? this.haste : 1) * (dance || stand ? 0 : 1) * (panic ? 330 : 95) * (0.6 + 0.4 * Math.min(1, (h.h * h.k) / 160)) * (h.form ? PACE[h.form] : 1);
+    const speed = (this.wish("speed") ?? 1) * (h === this.hero ? this.haste : 1) * (dance || stand ? 0 : 1) * (panic ? 330 : 95) * (0.6 + 0.4 * Math.min(1, (h.h * h.k) / 160)) * (on ? pull(this) : h.form ? PACE[h.form] : 1);
     if (h.air) {
       h.vy += gravity * dt;
       h.y += h.vy * dt;
       h.x += h.face * h.jx * dt;
       if (h.spin) h.tilt += dt * h.spin;
-      if (h.y >= G && h.vy > 0) Object.assign(h, { y: G, air: false, spin: 0, tilt: 0, sq: 0.22 });
+      if (h.y >= floor && h.vy > 0) Object.assign(h, { y: floor, air: false, spin: 0, tilt: 0, sq: 0.22 });
     } else {
       h.y = G - (h === this.hero ? this.perch : 0);
       let pace = speed;
@@ -1683,7 +1718,8 @@ export class World {
         this.hopAt = this.T + 3.2;
         this.leap(h, 330, speed * 1.1);
       }
-      if (speed) this.meetProps(h, half);
+      // A horse jumps. A boat goes past.
+      if (speed && (!on || on.thing.body?.form === "animal")) this.meetProps(h, half);
     }
     const [l, r] = sides(this, h);
     if ((h.x > r - half - 6 && h.face > 0) || (h.x < l + half + 6 && h.face < 0)) {
@@ -1724,7 +1760,7 @@ export class World {
     this.mate = null;
     const n = this.strokes.reduce((a, s) => a + s.p.length, 0);
     this.origin = { n: 0, total: n, rate: Math.max(n, 20) / 4 };
-    this.hero = this.mood = this.beat = this.carried = null;
+    this.hero = this.mood = this.beat = this.carried = this.riding = this.boarding = null;
     this.problem = this.answer = null;
     this.props = [];
     this.pan = this.grow = 0;

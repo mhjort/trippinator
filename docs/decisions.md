@@ -377,3 +377,16 @@ The person who plays most said: there is too much noise on a page, the reader ca
 - **"Lots of tanks" was first lost.** The storyteller left the battle to a helper, and the desert stayed empty for 103 seconds. Now it has to drop the crowd itself. In three more games 7 to 8 tanks were there about 9 seconds after the words. In these games 2 of 34 unasked lines came after about a second: one was an answer to the person after all, the other a page that turned too early, which has been corrected since. Where the person had asked for targets, up to 6 things stood on the page.
 - **The director is quick and careful**: 4 to 8 seconds, and most often it changes nothing. In twelve looks it switched off one idea, called two silences and left seven notes. Whether the notes make a story better has not been measured.
 - Answers took a little longer in these few stories. What part of that is chance is not known.
+
+## 25. Boats and horses
+
+Somebody told a story about Santa and asked three times that he should use the boat. The storyteller wrote "Captain Santa boards", and Santa stood next to it. There was only `sit`, for a moment, and on anything alive it did nothing at all. On the next page the boat had lost the mark that it was asked for, and the director cleared it away.
+
+- **Riding is a state, not a moment** (`src/engine/ride.ts`). `interact` with `ride` puts the character in or on a thing, which carries it from then on, at the speed of the thing, in the air if it flies, also through page turns and doors, until `get_off`. `drop` with `ride` draws a boat and puts it in at once.
+- **In or on.** In ships and cars it stands, and the hull hides its legs, even when the boat is only an outline: the largest wide shape counts as the hull, also with an open side. On all else it sits, at the lowest place on top.
+- **A thing that is too small grows** until somebody fits, at most to 1.8 times its size.
+- **What is being ridden is never cleared**, and things keep the mark that the person asked for them when they come along.
+- `sit` on something that carries people means `ride`. `ride` on something that is not there is refused, with a list of what is there, so that no line says "aboard" when nobody is.
+- New stories have `rides` in their log. Old ones play as before, and cannot ride.
+
+**Check**: two live stories on Sonnet 5.6 with a boat drawn as an open outline ("Santa should go to the boat", "they sail to the first house", "now he rides on a reindeer"). All of it happened, in both. The call came 2 to 6 seconds after the words.

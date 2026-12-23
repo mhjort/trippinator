@@ -44,6 +44,8 @@ export interface Hero extends Rig {
   away?: number;
   lean?: number;
   sits?: number;
+  /** Something carries it, so its own legs are still. See ride.ts. */
+  rides?: boolean;
   /** Running off the page. */
   gone?: boolean;
 }
@@ -82,7 +84,7 @@ export function potato(x: number, y: number): Stroke[] {
 function pose(e: Limb, h: Hero) {
   const own = holds(h, e.kind, e.side, e.ph);
   if (own !== null) return own;
-  const s = Math.sin(h.t + e.ph), m = h.air ? "air" : h.act;
+  const s = Math.sin(h.t + e.ph), m = h.rides ? (h.act === "dance" ? "dance" : "stand") : h.air ? "air" : h.act;
   if (h.sits && e.kind === "leg") return (e.ph ? -1.05 : -1.3) * h.sits;
   if (h.hands && e.kind === "arm" && m !== "air") {
     const front = e.side > 0;

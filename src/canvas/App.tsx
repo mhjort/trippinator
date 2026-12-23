@@ -279,7 +279,7 @@ export function App({ trip }: { trip: Trip }) {
       <nav>
         {mode !== "origin" && <Talk onSay={(text) => trip.input({ type: "talk", text })} />}
         {mode === "draw" && (
-          <button className="strong" disabled={view.empty} onClick={() => trip.input({ type: "go", roll: true, forms: true, lively: true, acts: true, company: true, roams: true, paced: true })}>Bring it to life</button>
+          <button className="strong" disabled={view.empty} onClick={() => trip.input({ type: "go", roll: true, forms: true, lively: true, acts: true, company: true, roams: true, paced: true, rides: true })}>Bring it to life</button>
         )}
         {mode !== "draw" && (
           <div className="more">

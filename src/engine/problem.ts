@@ -1,5 +1,6 @@
 // The game that plays itself. Something is in the way; the character tries and fails by itself, until the person
 // draws or says an answer. The agent decides what the answer is and does. Everything that moves happens here, at once.
+import { board } from "./ride.ts";
 import { type Hero } from "./hero.ts";
 import { sides } from "./depth.ts";
 import { hop } from "./physics.ts";
@@ -124,6 +125,8 @@ function stepAnswer(w: World, h: Hero, p: Problem, a: Answer, dt: number, side: 
     if (thing.vy) return void (h.act = "stand");
     const to = thing.x >= h.x ? 1 : -1, far = Math.abs(thing.x - h.x);
     if (far < half + 12 && !apart(w, thing)) {
+      // It rides up to the problem, and stays on it afterwards.
+      if (w.rides && a.use === "ride") return board(w, thing), next("carry");
       Object.assign(thing, { held: "head", free: true });
       return next("carry");
     }
@@ -216,7 +219,7 @@ function stepAnswer(w: World, h: Hero, p: Problem, a: Answer, dt: number, side: 
   const [l, r] = sides(w), atEdge = ahead > 0 ? h.x > r - half - 16 : h.x < l + half + 16;
   if ((h.air || (left > -(o.w / 2 + half) && a.outcome !== "flees" && !atEdge)) && t < 4) return;
   if (t < 0.9) return;
-  if (thing && a.use !== "wear") Object.assign(thing, { held: undefined, vy: thing.y < w.G ? 1 : 0 });
+  if (thing && a.use !== "wear" && w.riding?.thing !== thing) Object.assign(thing, { held: undefined, vy: thing.y < w.G ? 1 : 0 });
   if (a.outcome === "flees") w.props = w.props.filter((q) => q !== o);
   if (a.outcome === "joins") Object.assign(o, { follows: true, tilt: undefined });
   p.solved = true;

@@ -134,6 +134,28 @@ const stories: Record<string, { figure: Sketch; steps: Step[] }> = {
       { say: "is anybody waiting for him there?" },
     ],
   },
+  // Does it get into the boat, and onto the reindeer? The boat is an outline with an open corner, as people draw them.
+  santa: {
+    figure: {
+      lines: [
+        [INK, o(620, 262, 46, 42), 1.3], [RED, l([572, 236], [610, 156], [676, 190], [668, 236], [572, 236]), 1.3], [INK, o(684, 196, 9)],
+        [INK, o(606, 254, 4, 6)], [INK, o(636, 254, 4, 6)], [INK, c([580, 276], [596, 330], [622, 348], [646, 328], [662, 276])],
+        [RED, o(620, 378, 60, 58), 1.3], [INK, l([566, 360], [520, 392])], [INK, l([674, 360], [720, 392])],
+        [INK, l([600, 434], [598, 496], [580, 498]), 1.3], [INK, l([642, 434], [644, 496], [662, 498]), 1.3],
+      ],
+      fills: [[RED, [630, 212]], [RED, [620, 400]]],
+    },
+    steps: [
+      { say: "this is a bored Santa who has to bring the gifts to the children" },
+      { draw: { lines: [[RED, l([850, 480], [884, 566], [1080, 566], [1130, 470]), 1.5], [RED, c([866, 486], [980, 492], [1130, 470]), 1.5]] } },
+      { say: "Santa should go to the boat" },
+      { pause: 5000 },
+      { say: "they sail to the first house" },
+      { pause: 5000 },
+      { say: "now he rides on a reindeer" },
+      { pause: 9000 },
+    ],
+  },
   // Hardly anything happens, on purpose.
   ghost: {
     figure: {
@@ -258,5 +280,5 @@ for (const e of log()) {
   const t = `${((e.at - start) / 1000).toFixed(1).padStart(6)} s`;
   if (e.kind === "move") console.log(`${t}  HUMAN ${e.move.kind} ${JSON.stringify(e.move.detail)}`);
   if (e.kind === "say") console.log(`${t}  AGENT "${e.line}"`);
-  if (e.kind === "input" && e.author === "agent" && ["page", "problem", "answer", "interact"].includes(e.input.type)) console.log(`${t}    does ${JSON.stringify({ ...e.input, scene: undefined, strokes: undefined }).slice(0, 330)}`);
+  if (e.kind === "input" && e.author === "agent" && ["page", "problem", "answer", "interact", "drop"].includes(e.input.type)) console.log(`${t}    does ${JSON.stringify({ ...e.input, scene: undefined, strokes: undefined }).slice(0, 330)}`);
 }

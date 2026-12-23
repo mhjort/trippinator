@@ -1,5 +1,6 @@
 // Room and silence. A reader can follow one thing at a time, so what nobody has asked for waits until the last moment is
 // over, and the page only holds so much. What the person says, draws or asks for never waits.
+import { rideable } from "./ride.ts";
 import { ScriptIdea } from "./script.ts";
 import type { Input, World } from "./world.ts";
 
@@ -87,11 +88,11 @@ export function next(w: World): Input | null {
 export function stage(w: World) {
   const problem = w.problem && !w.problem.solved ? w.problem.prop : null, near = (x: number) => !!w.scene || Math.abs(x - w.W / 2) < w.W * 0.9;
   const own = w.props.filter((o) => o.by === "agent" && !o.owner && !o.gone && near(o.x)), treasures = own.filter((o) => o.treasure);
-  const things = own.filter((o) => !o.treasure).map((o) => ({ id: String(o.id), what: o === problem ? `the problem (${w.problem!.text})` : o.body ? `a ${o.body.form}` : "a thing", since: Math.round(w.T - (o.born ?? 0)), asked: !!o.asked }));
+  const things = own.filter((o) => !o.treasure).map((o) => ({ id: String(o.id), what: o === problem ? `the problem (${w.problem!.text})` : o.body ? `a ${o.body.form}` : "a thing", since: Math.round(w.T - (o.born ?? 0)), asked: !!o.asked || w.riding?.thing === o }));
   if (treasures.length) things.push({ id: treasures.map((o) => o.id).join(","), what: `treasure, ${treasures.length} left`, since: Math.round(w.T - (treasures[0].born ?? 0)), asked: treasures.some((o) => o.asked) });
   for (const p of w.ideas) if (p instanceof ScriptIdea && w.on.has(p.id)) things.push({ id: p.id, what: p.text, since: 0, asked: false });
   const coming = !!w.leaving || w.pace.waiting.some((q) => q.i.type === "page" && !q.i.here), most = w.crowded ? CROWD : ROOM;
   // A page that is about to open is empty.
-  return { page: w.at + 1, paced: w.paced, crowded: w.crowded, things: coming ? [] : things, room: Math.max(0, most - (coming ? 0 : things.length)), offered: !coming && w.offered > 0, busy: busy(w), human: w.props.filter((o) => o.by === "human").map((o) => o.id), problem: problem?.id ?? null, page_coming: coming };
+  return { page: w.at + 1, paced: w.paced, crowded: w.crowded, things: coming ? [] : things, room: Math.max(0, most - (coming ? 0 : things.length)), offered: !coming && w.offered > 0, busy: busy(w), human: w.props.filter((o) => o.by === "human").map((o) => o.id), problem: problem?.id ?? null, rides: w.rides, all: w.props.filter((o) => !o.owner && !o.treasure).map((o) => o.id), carriers: w.props.filter(rideable).map((o) => o.id), page_coming: coming };
 }
 export type Stage = ReturnType<typeof stage>;

@@ -37,6 +37,8 @@ export interface Leaving {
   k: number;
   x: number;
   y: number;
+  /** What it had ridden here on. It gets off at the door, and is on it again behind. */
+  mount?: Prop;
 }
 
 const HOLD = 30, ENTER = 0.45;

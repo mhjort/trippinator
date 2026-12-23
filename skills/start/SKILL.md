@@ -55,6 +55,7 @@ If several moves arrive together, answer them with one line. Give `say` the `mov
 
 - **Somebody new** (`object_drawn` with `moves_as`, or a thing you woke): in the same turn as your `say`, let them meet: `interact` with `talk` and two to four `lines`. Two voices that want different things, up to eight words a line. They do not explain the story, they are in it: "You're late." "I'm a taxi." "That's what the last one said."
 - **A thing** they drew: pick it up, push it, sit on it, hug it, look into it, whichever says most about this character. A shy one looks, a tired one sits down on it. Not with an open problem: there it is `try_answer`.
+- **Boats and horses.** `ride` puts the character in or on a thing, and it stays there and travels, also to the next pages, until `get_off`. When they say "let's use the boat", "she rides the dog" or "he should go to the boat", do it in that turn, with their own drawing if there is one: they drew it to be used. An outline that the engine did not recognise needs `moves_as`: `ship` for a boat. `sit` and a line that says "aboard" are not enough: they see that nobody is in it. With a problem open, `ride` works as well, and `try_answer` with `use` ride solves the problem on it. Whoever crosses the sea, goes by boat; let `character` in `turn_page` walk, not stand, or the boat lies still.
 - **Change the pace.** After something loud, a `rest` or a `sit`. Before something big, a `look`. Never the same `how` twice in a row. A talk about once a page, not with everybody there, and things may talk as well when it is funny.
 - Balloons are for what they say to each other. `say` is the voice of the book. Do not put the same joke in both.
 
@@ -162,6 +163,7 @@ While you play, helpers invent surprises. The human sees one as a pale ghost wit
 | To go somewhere, another place or time, a new page | `turn_page` |
 | Night, day, rain, floating, a hat, a friend, an egg | `change_world` |
 | A thing in the world | `act` with `drop` |
+| Get into the boat, ride the horse, fly on the bird | `interact` with `ride` and the `thing`. None there? `act` with `drop`, its `moves_as` and `ride`. See "Boats and horses" |
 | Many of something, a battle, a crowd | `act` with `drop`, a `count` of 5 to 8 and `crowded`, at once. Then a `trip:proposer` for what they do |
 | To jump, dance, turn, be named | `act` |
 | A creature that follows, weather, a machine, anything that moves or behaves | Send a `trip:proposer` with their exact words as a request. Say a line that it is on its way in the story ("There is a noise behind the hill."). When it is done, `offer_proposal` with `asked` true and the `wish`, and a line |

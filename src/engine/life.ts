@@ -110,7 +110,7 @@ export function stepLife(w: World, o: Prop, dt: number) {
   const s = Math.sin(b.t), hop = Math.abs(Math.sin(b.t * 0.6)), still = b.act === "stand";
   b.bob = still ? 0 : b.form === "hopper" ? hop * tall * 0.2 : Math.abs(s) * tall * 0.035;
   b.tilt = b.act === "dance" ? s * 0.2 : still ? s * 0.01 : s * 0.035;
-  if (b.form !== "biped" && b.form !== "hopper") carry(b, dt, { H: w.H, low: !roams });
+  if (b.form !== "biped" && b.form !== "hopper") carry(b, dt, { H: w.H, low: !roams && w.riding?.thing !== o });
   if (talks && spoken(w)?.who === "thing") {
     b.tilt += b.face * (0.05 + Math.sin(w.T * 9) * 0.035);
     b.hands = "talk";
