@@ -1,6 +1,6 @@
 // Draws the figures of popped-up pages with three.js and copies them onto the page. One picture buffer serves every canvas.
 import { ColorManagement, LinearSRGBColorSpace, PerspectiveCamera, Scene, WebGLRenderer } from "three";
-import { type Camera, lane } from "../engine/depth.ts";
+import { type Camera, depthOf, lane, small } from "../engine/depth.ts";
 import type { Hero } from "../engine/hero.ts";
 import { radius } from "../engine/physics.ts";
 import type { Bodies, Pen } from "../engine/render.ts";
@@ -47,7 +47,7 @@ export function createBodies(): Bodies | null {
   return {
     ready: () => !lost,
     paint(g: Pen, w: World, c: Camera, alpha: number) {
-      const { W, H } = w, m = g.getTransform(), scale = Math.min(Math.hypot(m.a, m.b), BIGGEST / W, BIGGEST / H, (devicePixelRatio || 1) * 3);
+      const { W, H, G } = w, m = g.getTransform(), scale = Math.min(Math.hypot(m.a, m.b), BIGGEST / W, BIGGEST / H, (devicePixelRatio || 1) * 3);
       const x = Math.max(1, Math.round(W * scale)), y = Math.max(1, Math.round(H * scale));
       // It only grows: pictures of other sizes use a corner of it.
       if (x > wide || y > high) renderer.setSize((wide = Math.max(wide, x)), (high = Math.max(high, y)), false);
@@ -61,6 +61,11 @@ export function createBodies(): Bodies | null {
       /** Stands at a spot of the flat page, at depth z. Further back it is larger, so that it looks the same. */
       const put = (f: Figure, sx: number, sy: number, z: number, k = 1) => {
         const near = (D - z) / D;
+        if (w.wide) {
+          // Who can walk to the back gets smaller there.
+          const s = small(z);
+          [sx, sy, k] = [W / 2 + (sx - W / 2) * s, G + (sy - G) * s, k * s];
+        }
         f.group.position.set((sx - W / 2) * near, (H / 2 - sy) * near, z);
         f.group.scale.setScalar(near * k);
         scene.add(f.group);
@@ -83,8 +88,8 @@ export function createBodies(): Bodies | null {
         f.update(h, w, { yaw: 0, k, line: 1, thick: c.amount, sx: (1 + o.sq) * (o.kx ?? 1), sy: (1 - o.sq) * (o.ky ?? 1), tilt: o.tilt ?? 0 });
         put(f, o.x, o.y, z);
       }
-      if (w.mate && w.on.has("mate")) body(w.mate, w.mate, w.mate.x, w.mate.y, -30);
-      if (w.hero && !w.away) body(w.hero, w.hero, w.hero.x, w.hero.y, 0);
+      if (w.mate && w.on.has("mate")) body(w.mate, w.mate, w.mate.x, w.mate.y, w.wide ? depthOf(w, w.mate) : -30);
+      if (w.hero && !w.away) body(w.hero, w.hero, w.hero.x, w.hero.y, depthOf(w, w.hero));
 
       eye.fov = (2 * Math.atan(H / 2 / D) * 180) / Math.PI;
       eye.aspect = W / H;

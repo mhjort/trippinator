@@ -1,6 +1,8 @@
 // Other ways to the next page than turning it: through a door, or by looking closer or from further away.
 import { box, type Point } from "./geometry.ts";
+import { beside, depthOf, drawnAt, seenAt } from "./depth.ts";
 import { layout, type Page } from "./pages.ts";
+import { apart } from "./roam.ts";
 import type { Input, Prop, World } from "./world.ts";
 
 export const WAYS = ["turn", "door", "zoom_in", "zoom_out"] as const;
@@ -23,6 +25,8 @@ export interface Lens {
   since: number;
   on: "hero" | Prop | null;
   off: Point;
+  /** How far back the spot is, when it is held over nothing in particular. */
+  z?: number;
 }
 /** On the way to a door. */
 export interface Leaving {
@@ -41,14 +45,18 @@ export const lensAt = (w: World, l: Lens): Point => {
   return o ? [o.x + l.off[0], o.y + l.off[1]] : l.at;
 };
 
+/** The same, where it is seen. */
+export const lensSeen = (w: World, l: Lens) => seenAt(w, lensAt(w, l), l.on === "hero" ? undefined : l.on ? depthOf(w, l.on) : depthOf(w, l));
+
 /** The person circles something with the magnifying glass, or taps on it. Returns what is there. */
 export function look(w: World, points: Point[]) {
   const b = box([{ p: points }]), at: Point = [b.cx, b.cy], most = Math.min(w.W, w.H) * 0.3;
+  const there = (o: { z?: number }) => beside(w, at, o);
   const r = Math.max(b.w, b.h) < 16 ? 60 : Math.max(26, Math.min(most, Math.max(b.w, b.h) / 2));
-  const inside = (o: { x: number; y: number }, wide: number, tall: number) => Math.abs(at[0] - o.x) < wide / 2 + r * 0.3 && at[1] < o.y + r * 0.3 && at[1] > o.y - tall - r * 0.3;
+  const inside = (o: { x: number; y: number; z?: number }, wide: number, tall: number, at = there(o)) => Math.abs(at[0] - o.x) < wide / 2 + r * 0.3 && at[1] < o.y + r * 0.3 && at[1] > o.y - tall - r * 0.3;
   const h = w.away ? null : w.hero, prop = w.props.findLast((o) => inside(o, o.w, o.h));
   const on = prop ?? (h && inside(h, h.w * h.k, h.h * h.k) ? ("hero" as const) : null), o = on === "hero" ? h : on;
-  w.lens = { at, r, since: w.T, on, off: o ? [at[0] - o.x, at[1] - o.y] : [0, 0] };
+  w.lens = { at, r, since: w.T, on, off: o ? [there(o)[0] - o.x, there(o)[1] - o.y] : [0, 0], ...(w.roams && !o && { z: drawnAt(w) }) };
   return { what: prop ? "a thing" : on ? "the character" : at[1] > w.G ? "the ground" : at[1] < w.G * 0.4 ? "the sky" : "the scenery", ...(prop && { thing: prop.id }) };
 }
 
@@ -59,13 +67,16 @@ export function linkTo(w: World, { way, thing, spot }: PageInput): Omit<Link, "p
     const q = layout(w), at = q((spot?.at ?? [50, 30]) as Point), r = spot?.size ?? 12;
     return { way, at: inView(w, at), r: size(q([r, 0])[0] - q([0, 0])[0]) / 2 };
   }
-  if (way === "door") return o ? { way, at: inView(w, [o.x, o.y - o.h / 2]), r: size(Math.max(o.h, o.w) / 2) } : null;
+  if (way === "door") return o ? { way, at: inView(w, spotOf(w, o)), r: size(Math.max(o.h, o.w) / 2) } : null;
   if (way !== "zoom_in") return null;
-  if (o) return { way, at: inView(w, [o.x, o.y - o.h / 2]), r: size(Math.min(o.w, o.h) / 3) };
-  if (w.lens) return { way, at: inView(w, lensAt(w, w.lens)), r: size(w.lens.r) };
+  if (o) return { way, at: inView(w, spotOf(w, o)), r: size(Math.min(o.w, o.h) / 3) };
+  if (w.lens) return { way, at: inView(w, w.wide ? lensSeen(w, w.lens) : lensAt(w, w.lens)), r: size(w.lens.r) };
   const h = w.away ? null : w.hero;
-  return { way, at: inView(w, h ? [h.x, h.y - h.h * h.k * 0.8] : [w.W / 2, w.G * 0.6]), r: 30 };
+  return { way, at: inView(w, h ? onPage(w, [h.x, h.y - h.h * h.k * 0.8], h) : [w.W / 2, w.G * 0.6]), r: 30 };
 }
+/** Where the view has to dive into it. */
+const onPage = (w: World, q: Point, o: { z?: number }) => (w.wide ? seenAt(w, q, depthOf(w, o)) : q);
+const spotOf = (w: World, o: Prop) => onPage(w, [o.x, o.y - o.h / 2], o);
 const inView = (w: World, [x, y]: Point): Point => [Math.max(0, Math.min(w.W, x)), Math.max(0, Math.min(w.H, y))];
 
 /** The link between two pages, and whether the way from the first to the second leads inwards. */
@@ -89,8 +100,9 @@ export function stepGate(w: World, dt: number) {
       // The road is long: the door comes to meet it.
       o.x -= to * Math.min(far, 520 * dt);
       o.y = l.y - Math.abs(Math.sin(t * 9)) * 24;
+      if (w.roams) o.z = (o.z ?? 0) + ((h.z ?? 0) - (o.z ?? 0)) * Math.min(1, dt * 5);
     }
-    if ((far > 14 || h.air) && t < 6) return;
+    if ((far > 14 || apart(w, o) || h.air) && t < 6) return;
     o.y = l.y;
     Object.assign(l, { phase: "enter", since: w.T, k: h.k, x: h.x });
     return;

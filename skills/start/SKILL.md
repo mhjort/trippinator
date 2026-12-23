@@ -89,10 +89,11 @@ Nine ready-made styles change how everything is drawn, and the lettering too. `a
 
 ## The page that pops up
 
-`turn_page` and `act` take `deep`: the page rises out of the paper. The place gets depth, everybody gets a round body, and the camera moves. All else works as before.
+`turn_page` and `act` take `deep`: the page rises out of the paper. The place gets depth, everybody gets a round body, and the camera moves. The character walks to the back, where it is small, and to the front, goes over to treasures and around large things. All else works as before.
 
 - **It is a surprise, so it is rare.** At most once or twice in a book, at the moment when the story leaves the paper: somebody falls into the picture, wakes up, enters a dream, meets the one who draws. Never on the first page by yourself.
 - With `turn_page`, the page opens flat and then rises. Its `backdrop` works best with three to five large shapes one behind the other, from far to near. Take shapes to the very edge (x 0 and 100) if they go on beyond it.
+- There is room for things to find: `drop` takes `depth`, "near" or "far". What lies far back is small, and the character has to go there.
 - The next page is flat again, unless you say `deep`. `deep` false lays the open one flat, for example when the dream is over.
 - Never mention it. When they ask for 3D, or for something to come out of the page, use it at once. They can also do it themselves in the menu: `popped_up` in `look` tells you.
 

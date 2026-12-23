@@ -308,7 +308,7 @@ Captions on drawn pages have paper around the letters, because the agent does dr
 
 A page can rise out of the paper: the place gets depth, the drawings get round bodies, and the camera moves. The agent does it with `deep` in `turn_page` and `act`, the person in the menu. It belongs to its page, like the style, and is meant as a rare surprise.
 
-- **3D is another way to draw a page, not another world.** The story stays in one plane, with the same coordinates. So movement, problems, doors, the log and undo know nothing of it. A test checks that the character walks exactly the same way.
+- **3D is another way to draw a page, not another world.** The coordinates are those of the flat page, and the log and undo know nothing of it. At first the story stayed in one plane, too. Part 23 tells how that changed.
 - **People draw as before.** The pointer is translated to the spot of the story under it. The camera follows the clock of the world, which stands still while somebody draws.
 - **Seen straight on, everything is where it was.** What stands further back is larger, to make up for the distance.
 - **The camera follows from the world alone** (`src/engine/depth.ts`), so replays, the book and the film show the same.
@@ -329,3 +329,20 @@ Known limits:
 - "Watch its origin" shows the flat page.
 
 **Check: four live sessions on Sonnet 5.6**, with a scripted person. "Make this 3D" was done after 2.2 and 2.9 seconds. A forest "where everything comes out of the paper" came popped up both times, after 7.8 and 12 seconds. In two books where nobody asked, the agent used it once in one (inside a wall) and not at all in the other. No page errors. Answers took 5.7 seconds in the middle, against 3.2 to 5.6 in the sessions of the day before; what causes the difference has not been measured. The sessions also showed that agents draw a filled shape and then the same line as its outline: that is now one body.
+
+## 23. Walking into the depth
+
+The first one to play with a page that had popped up said: the world is 3D, but the movement is still a flat plane. Now everybody there has a depth (`z`), too. The character wanders to the back and to the front, goes over to treasures and around large things, and still jumps over small ones. Nobody steers it, as before.
+
+- **Whoever stands at the same depth shares the same coordinates**, those of the flat page. So the rules for problems, talks, doors, touching and carrying stay as they are. They only wait until the character has come to the depth of the thing (`apart` in `src/engine/roam.ts`).
+- **What is far away is small**, a little more than half as large at the very back. That is more than the camera would give, because the drawn ground is not deep.
+- **The person draws at the depth where the character stands.** So a line lands under the pen, and drawing on the character works anywhere. The eraser and the paint look for each thing where it is seen.
+- **A problem cannot be walked around.** It has to stay a problem.
+- **What was drawn on top of something else stays with it** when the page pops up. Large things stand further back, so that they hide nobody.
+- **Speech, names and balloons keep their size**, wherever the character is.
+- **The places of the story are behind all this.** Nobody disappears behind a house.
+- Pages with a ball stay in one plane: a ramp that is drawn flat has no clear depth.
+- Agents say `depth` "near" or "far" for what they drop.
+- Stories begin with `roams` in the log. Those without it replay and look exactly as before, which was compared for five real ones.
+
+The same game showed an older mistake: several treasures were spread 450 pixels apart, also on a drawn page, which has edges. The third sausage lay 400 pixels outside, where nobody could find it. Now they share the room that is left.

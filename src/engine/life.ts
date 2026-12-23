@@ -1,9 +1,11 @@
 // Things that the person draws later may live, too: a car drives about, a dog trots along. Inside such a thing is a body
 // like the character's own, so it moves in the same way. It stays near the character, and holds still when it is needed.
 import { spoken } from "./beats.ts";
+import { sides } from "./depth.ts";
 import { type Form, carry, guessForm, PACE, roundish, shapeAs, wheels } from "./form.ts";
 import { box, dist, length, type Stroke } from "./geometry.ts";
 import { birth, type Hero, posed } from "./hero.ts";
+import { within } from "./roam.ts";
 import type { Prop, World } from "./world.ts";
 
 const closed = (s: Stroke) => dist(s.p[0], s.p.at(-1)!) < length(s) * 0.18;
@@ -55,8 +57,10 @@ export function stepLife(w: World, o: Prop, dt: number) {
     if (w.T >= plan.until) {
       plan.off = (w.chance() < 0.5 ? -1 : 1) * (room + 24 + w.chance() * w.W * 0.2);
       plan.until = w.T + 4 + w.chance() * 5;
+      if (w.roams) plan.z = within((h?.z ?? 0) + (w.chance() - 0.6) * 320);
     }
-    let low = o.w / 2 + 8, high = w.W - o.w / 2 - 8;
+    const [l, r] = sides(w, o);
+    let low = l + o.w / 2 + 8, high = r - o.w / 2 - 8;
     // It does not walk through the problem either.
     if (open && h) {
       if (open.x > h.x) high = Math.min(high, open.x - (open.w + o.w) / 2 - 6);
@@ -69,6 +73,10 @@ export function stepLife(w: World, o: Prop, dt: number) {
     if (Math.abs(d) < 12 && Math.abs(drift) < 0.3) plan.go = false;
     else if (Math.abs(d) > 45) plan.go = true;
     const most = Math.max(95 * PACE[b.form!] * 1.5, Math.abs(d) > 220 ? 560 : 0);
+    if (w.roams && plan.z !== undefined) {
+      const d = plan.z - (o.z ?? 0);
+      if (Math.abs(d) > 4) o.z = (o.z ?? 0) + Math.max(-80, Math.min(80, d * 1.5)) * dt;
+    }
     if (plan.go) o.x += Math.max(-most, Math.min(most, d * 1.5)) * dt + drift;
   }
 
@@ -83,16 +91,21 @@ export function stepLife(w: World, o: Prop, dt: number) {
   o.was = x;
   o.speed = (o.speed ?? 0) + ((up ? 0 : real) - (o.speed ?? 0)) * Math.min(1, dt * 7);
   const v = Math.abs(o.speed), tall = b.h;
+  // To the back and to the front one walks, too.
+  const deeper = w.roams && o.wasZ !== undefined ? ((o.z ?? 0) - o.wasZ) / dt : 0, busy = Math.max(v, Math.min(200, Math.abs(deeper)));
+  o.wasZ = w.roams ? (o.z ?? 0) : undefined;
+  b.away = up ? 0 : Math.max(-0.75, Math.min(0.75, Math.atan2(-deeper, Math.max(v, 30))));
   if (o.held && h) b.face = h.face;
   else if (v > 24) b.face = Math.sign(o.speed);
   if (talks) b.face = h!.x >= o.x ? 1 : -1;
-  b.act = v > 14 ? "walk" : h?.act === "dance" && !needed ? "dance" : "stand";
+  b.act = busy > 14 ? "walk" : h?.act === "dance" && !needed ? "dance" : "stand";
   b.air = up;
-  b.want = up ? 0 : Math.abs(real);
-  b.v = v;
-  b.way = (b.way ?? 0) + (up ? 0 : Math.abs(real) * dt);
+  const pace = Math.hypot(real, deeper);
+  b.want = up ? 0 : pace;
+  b.v = busy;
+  b.way = (b.way ?? 0) + (up ? 0 : pace * dt);
   const usual = 95 * PACE[b.form!];
-  b.t += dt * (b.act === "dance" ? 9 : b.act === "walk" ? 8.5 * Math.max(0.6, Math.min(2, v / usual)) : b.form === "flyer" || b.form === "fish" ? 7 : 2.5);
+  b.t += dt * (b.act === "dance" ? 9 : b.act === "walk" ? 8.5 * Math.max(0.6, Math.min(2, busy / usual)) : b.form === "flyer" || b.form === "fish" ? 7 : 2.5);
   b.sq = 0;
   const s = Math.sin(b.t), hop = Math.abs(Math.sin(b.t * 0.6)), still = b.act === "stand";
   b.bob = still ? 0 : b.form === "hopper" ? hop * tall * 0.2 : Math.abs(s) * tall * 0.035;

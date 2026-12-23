@@ -280,7 +280,7 @@ const physics = z.boolean().optional().describe(
   "A round character starts like this. false: it walks.",
 );
 const deep = z.boolean().optional().describe(
-  "true: this page pops up. The place gets depth, everybody gets a round body, and the camera moves. Everything works as before. false: it is flat again.",
+  "true: this page pops up. The place gets depth, everybody gets a round body, and the camera moves. The character walks to the back and to the front, too. false: it is flat again.",
 );
 const wish = z.number().int().optional().describe("The number of the wish that this fulfils. Its balloon pops.");
 const fulfil = (id?: number): Input[] => (id === undefined ? [] : [{ type: "wish_done", id }]);
@@ -342,6 +342,7 @@ mcp.registerTool(
           where: z.enum(["ahead", "behind"]).default("ahead"),
           count: z.number().int().min(1).max(8).default(1).describe("How many of it, spread along the way."),
           treasure: z.boolean().default(false).describe("The character picks it up when it gets there, and it counts towards the goal."),
+          depth: z.enum(["near", "far"]).optional().describe("Only on a popped-up page: right at the front, or far back where it is small and the character has to walk to it."),
           moves_as: z.enum(FORMS).optional().describe("If it is alive or drives: then it moves about near the character."),
         })
         .optional(),
@@ -359,7 +360,7 @@ mcp.registerTool(
     if (emote) inputs.push({ type: "emote", emote });
     if (drop) {
       const strokes = drop.strokes.map((s) => ({ c: Colour.options.indexOf(s.colour), f: s.filled, p: pointsOf(s) }));
-      inputs.push({ type: "drop", strokes, size: drop.size, where: drop.where, count: drop.count, treasure: drop.treasure, form: drop.moves_as });
+      inputs.push({ type: "drop", strokes, size: drop.size, where: drop.where, count: drop.count, treasure: drop.treasure, form: drop.moves_as, ...(drop.depth && { depth: drop.depth }) });
     }
     if (!inputs.length) return { ...text("Nothing to do."), isError: true };
     doOnPage(...inputs, ...fulfil(wish));

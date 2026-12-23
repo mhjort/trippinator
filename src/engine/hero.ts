@@ -39,6 +39,9 @@ export interface Hero extends Rig {
   hands?: "up" | "out" | "down" | "talk" | "hips";
   /** Which way its body is turned on a popped-up page: 0 to the right, half a turn to the left. */
   yaw?: number;
+  /** How far back it stands (below 0) on a popped-up page, and at which angle it walks away from us. See roam.ts. */
+  z?: number;
+  away?: number;
   lean?: number;
   sits?: number;
   /** Running off the page. */

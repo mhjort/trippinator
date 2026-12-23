@@ -1,7 +1,9 @@
 // The game that plays itself. Something is in the way; the character tries and fails by itself, until the person
 // draws or says an answer. The agent decides what the answer is and does. Everything that moves happens here, at once.
 import { type Hero } from "./hero.ts";
+import { sides } from "./depth.ts";
 import { hop } from "./physics.ts";
+import { apart } from "./roam.ts";
 import type { Point } from "./geometry.ts";
 import type { Prop, World } from "./world.ts";
 
@@ -67,7 +69,7 @@ export function stepProblem(w: World, dt: number) {
     if (h.air) return;
     h.act = "walk";
     h.face = side;
-    if (gap > 16 || o.vy || (h.roll && h.y < o.y - o.h * 0.5)) return;
+    if (gap > 16 || apart(w, o) || o.vy || (h.roll && h.y < o.y - o.h * 0.5)) return;
     p.phase = "try";
     p.until = w.T + 1.8;
     // It never fails twice in the same way.
@@ -121,7 +123,7 @@ function stepAnswer(w: World, h: Hero, p: Problem, a: Answer, dt: number, side: 
     if (!thing) return next("carry");
     if (thing.vy) return void (h.act = "stand");
     const to = thing.x >= h.x ? 1 : -1, far = Math.abs(thing.x - h.x);
-    if (far < half + 12) {
+    if (far < half + 12 && !apart(w, thing)) {
       Object.assign(thing, { held: "head", free: true });
       return next("carry");
     }
@@ -130,6 +132,7 @@ function stepAnswer(w: World, h: Hero, p: Problem, a: Answer, dt: number, side: 
       h.act = "stand";
       h.face = to;
       thing.x += -to * Math.min(far, 420 * dt);
+      if (w.roams) thing.z = (thing.z ?? 0) + ((h.z ?? 0) - (thing.z ?? 0)) * Math.min(1, dt * 5);
       thing.y = w.G - Math.abs(Math.sin(t * 9)) * 26;
     } else walk(to);
     return;
@@ -208,7 +211,7 @@ function stepAnswer(w: World, h: Hero, p: Problem, a: Answer, dt: number, side: 
     w.leap(h, v, (o.w + half * 2 + 70) / ((2 * v) / w.gravity));
     a.leapt = true;
   }
-  const atEdge = ahead > 0 ? h.x > w.W - half - 16 : h.x < half + 16;
+  const [l, r] = sides(w), atEdge = ahead > 0 ? h.x > r - half - 16 : h.x < l + half + 16;
   if ((h.air || (left > -(o.w / 2 + half) && a.outcome !== "flees" && !atEdge)) && t < 4) return;
   if (t < 0.9) return;
   if (thing && a.use !== "wear") Object.assign(thing, { held: undefined, vy: thing.y < w.G ? 1 : 0 });

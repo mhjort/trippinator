@@ -1,4 +1,5 @@
 // What the person asked for, as balloons on the page: heard at once, promised by the agent, popped when it is there.
+import { onScreen } from "./depth.ts";
 import { type Point } from "./geometry.ts";
 import type { World } from "./world.ts";
 
@@ -77,9 +78,10 @@ export function addWish(w: World, id: number, text: string) {
 
 export function stepWishes(w: World, dt: number) {
   if (!w.wishes.length) return;
+  const view = onScreen(w);
   const seen: Partial<Record<Place, number>> = {};
   for (const wish of w.wishes) {
-    const n = seen[wish.where] ?? 0, [x, y] = spot(w, wish, n), age = w.T - wish.since;
+    const n = seen[wish.where] ?? 0, [x, y] = spot(view, wish, n), age = w.T - wish.since;
     if (wish.state === "heard" || wish.state === "promised") seen[wish.where] = n + 1;
     wish.x += (x - wish.x) * Math.min(1, dt * 7);
     wish.y += (y - wish.y) * Math.min(1, dt * 7);

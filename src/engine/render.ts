@@ -3,8 +3,8 @@ import { box, jitter, mod, oval, type Point, sharp, type Stroke } from "./geomet
 import { type Hero, posed } from "./hero.ts";
 import { fold, layout, MOODS, type Scene, SKETCH, TURN } from "./pages.ts";
 import { popped as burst, shape, target, type Wish } from "./wishes.ts";
-import { type Affine, beyond, type Camera, cameraOf, FAR, isLow, lane, NEAR, popped, seenAt, sheets } from "./depth.ts";
-import { between, type Lens, lensAt, type Link } from "./gate.ts";
+import { type Affine, BACK, beyond, type Camera, cameraOf, FAR, isLow, depthOf, drawnAt, lane, NEAR, onScreen, popped, seenAt, sheets, small } from "./depth.ts";
+import { between, type Lens, lensSeen, type Link } from "./gate.ts";
 import { radius } from "./physics.ts";
 import { spoken } from "./beats.ts";
 import { fontOf, LOOKS, RESTYLE, tint } from "./styles.ts";
@@ -510,7 +510,7 @@ function drawLabels(g: Pen, w: World) {
     g.textAlign = "center";
     g.fillStyle = palette(w).ink;
     // Below the water, where one can read it.
-    g.fillText(w.name, h.x, w.G + 34 + (h.form === "ship" ? depth(h) : 0));
+    g.fillText(w.name, h.x, (w.wide && !h.air ? Math.max(w.G - 200, h.y + (h.alt ?? 0) * h.k) : w.G) + 34 + (h.form === "ship" ? depth(h) : 0));
   }
   const e = w.emote;
   if (e) {
@@ -637,7 +637,7 @@ function drawDive(g: Pen, outer: World, inner: World, { at, r, way }: Link, p: n
 
 /** The magnifying glass that the person holds over something. */
 function drawLens(g: Pen, w: World, l: Lens) {
-  const [x, y] = seenAt(w, lensAt(w, l)), r = l.r * (1 + (w.calm ? 0 : Math.sin(w.T * 4) * 0.03)), age = Math.min(1, (w.T - l.since) * 4);
+  const [x, y] = lensSeen(w, l), r = l.r * (1 + (w.calm ? 0 : Math.sin(w.T * 4) * 0.03)), age = Math.min(1, (w.T - l.since) * 4);
   const ring = (k: number) => Array.from({ length: 31 }, (_, i): Point => [x + Math.cos((i / 30) * 6.2832) * r * k * age, y + Math.sin((i / 30) * 6.2832) * r * k * age]);
   g.save();
   const base = g.globalAlpha;
@@ -752,7 +752,9 @@ export const setBodies = (b: Bodies | null) => void (bodies = b);
 
 /** The same page, popped up: the place stands in sheets behind one another, and the figures have bodies. */
 function drawDeep(g: Pen, w: World) {
-  const { W, H, G } = w, c = cameraOf(w), wide = W * 0.4;
+  const { W, H, G } = w, c = cameraOf(w), wide = W * (w.wide ? 0.7 : 0.4), far = w.wide ? FAR - 230 : FAR;
+  // How things at some depth are seen, and what belongs to the character.
+  const stand = (z: number, x: number) => (w.wide ? c.stand(z, x) : c.sheet(z)), story = w.wide ? c.stand(w.hero ? depthOf(w, w.hero) : 0, w.hero?.x) : c.story;
   const on = (m: Affine, draw: () => void) => { g.save(); g.transform(...m); draw(); g.restore(); };
   const area = (colour: string, ...P: Point[]) => { g.fillStyle = colour; g.beginPath(); for (const p of P) g.lineTo(p[0], p[1]); g.fill(); };
   g.lineCap = g.lineJoin = "round";
@@ -762,8 +764,8 @@ function drawDeep(g: Pen, w: World) {
   if (!w.scene || w.scene.sun) drawSun(g, w);
 
   const L = w.scene ? null : landscape(w), ground = L ? L.colour : palette(w).ground;
-  if (L) on(c.sheet(FAR), () => drawHills(g, w, L, wide * 1.6));
-  const [a, b, d, e] = [c.project([-wide * 2, G + 3], FAR), c.project([W + wide * 2, G + 3], FAR), c.project([W + wide, G + 3], NEAR), c.project([-wide, G + 3], NEAR)];
+  if (L) on(c.sheet(far), () => drawHills(g, w, L, wide * 1.6));
+  const [a, b, d, e] = [c.project([-wide * 2, G + 3], far), c.project([W + wide * 2, G + 3], far), c.project([W + wide, G + 3], NEAR), c.project([-wide, G + 3], NEAR)];
   area(ground, a, b, d, e);
   if (w.scene) {
     const place = layout(w), now = begun(w, w.scene), { backdrop } = w.scene;
@@ -772,7 +774,7 @@ function drawDeep(g: Pen, w: World) {
       drawStrokes(g, w, ss.map((e) => e.s), 4.5, 500 + (ss[0]?.n ?? 0), (s) => beyond(s.p).map(place));
     };
     // The sorting looks at the finished place, so that nothing jumps while it is drawn.
-    for (const { z, ss } of sheets(backdrop)) {
+    for (const { z, ss } of sheets(backdrop, w.wide)) {
       const there = ss.flatMap(({ n }) => (now[n] ? [{ s: now[n], n }] : []));
       if (there.length) on(c.sheet(z), () => paint(there));
     }
@@ -780,7 +782,7 @@ function drawDeep(g: Pen, w: World) {
     const under = now.map((s, n) => ({ s, n })).filter((e) => isLow(backdrop[e.n]));
     if (under.length) on(c.sheet(NEAR), () => paint(under));
   } else {
-    on(c.sheet(FAR * 0.4), () => drawPlants(g, w, L!, wide));
+    on(c.sheet(w.wide ? BACK - 60 : FAR * 0.4), () => drawPlants(g, w, L!, wide));
     on(c.story, () => drawStorm(g, w));
     drawFront();
   }
@@ -794,31 +796,37 @@ function drawDeep(g: Pen, w: World) {
     g.restore();
   }
 
-  const story = w.hero!.state === "live", hero = w.away ? null : w.hero;
-  if (story) on(c.story, () => { for (const p of w.ideas) if (w.on.has(p.id)) p.back?.(g, w); });
+  const live = w.hero!.state === "live", hero = w.away ? null : w.hero;
+  if (live) on(story, () => { for (const p of w.ideas) if (w.on.has(p.id)) p.back?.(g, w); });
   // Shadows lie on the ground.
   const shade = (x: number, y: number, half: number, z: number) => {
     const k = half / (1 + Math.max(0, G - y) / 200);
-    area("#0003", ...Array.from({ length: 25 }, (_, i) => c.project([x + Math.cos(i * 0.2618) * k, G + 4], z + Math.sin(i * 0.2618) * k * 0.55 * c.amount)));
+    area("#0003", ...Array.from({ length: 25 }, (_, i) => w.wide
+      ? c.project([W / 2 + (x + Math.cos(i * 0.2618) * k - W / 2) * small(z), G + 4], z + Math.sin(i * 0.2618) * k * 0.55 * c.amount)
+      : c.project([x + Math.cos(i * 0.2618) * k, G + 4], z + Math.sin(i * 0.2618) * k * 0.55 * c.amount)));
   };
   for (const o of w.props) if (!o.held) shade(o.x, o.y - (o.body?.alt ?? 0), o.w * (o.k ?? 1) * 0.45, lane(w, o));
-  if (hero) shade(hero.x, hero.y - (hero.alt ?? 0), hero.w * hero.k * 0.42, 0);
+  if (hero) shade(hero.x, hero.y - (hero.alt ?? 0), hero.w * hero.k * 0.42, depthOf(w, hero));
   const mate = w.mate && w.on.has("mate") ? w.mate : null;
-  if (mate) shade(mate.x, mate.y, mate.w * mate.k * 0.42, -30);
+  if (mate) shade(mate.x, mate.y, mate.w * mate.k * 0.42, w.wide ? depthOf(w, mate) : -30);
 
   // The flat figures fade while they get their bodies.
   const alpha = Math.min(1, c.amount * 4), solid = !!bodies?.ready();
   if (!solid || alpha < 1) {
-    for (const o of w.props) on(c.sheet(lane(w, o)), () => drawProp(g, w, o, false));
-    if (hero) on(c.story, () => drawHero(g, w, hero, false));
+    const all = w.props.map((o) => ({ z: lane(w, o), m: stand(lane(w, o), o.x), draw: () => drawProp(g, w, o, false) }));
+    if (hero) all.push({ z: depthOf(w, hero), m: story, draw: () => drawHero(g, w, hero, false) });
+    if (w.wide) all.sort((a, b) => a.z - b.z);
+    for (const { m, draw } of all) on(m, draw);
   }
   if (solid) {
     bodies!.paint(g, w, c, alpha);
-    for (const o of w.props) if (o.body) on(c.sheet(lane(w, o)), () => drawTraces(g, w, { ...o.body!, x: o.x, y: o.y }));
-    if (hero) on(c.story, () => drawTraces(g, w, hero));
+    for (const o of w.props) if (o.body) on(stand(lane(w, o), o.x), () => drawTraces(g, w, { ...o.body!, x: o.x, y: o.y }));
+    if (hero) on(story, () => drawTraces(g, w, hero));
   }
-  on(c.story, () => { drawIdeas(g, w, solid); drawOverlay(g, w); });
-  const seen = (s: Stroke) => s.p.map((q) => c.project(q));
+  on(story, () => { drawIdeas(g, w, solid); if (!w.wide) drawOverlay(g, w); });
+  // Writing stays as large as ever, however far away the character is.
+  if (w.wide) drawOverlay(g, onScreen(w));
+  const z = drawnAt(w), seen = (s: Stroke) => s.p.map((q) => seenAt(w, q, z));
   drawStrokes(g, w, w.pending, PEN, 60, seen);
   drawStrokes(g, w, w.drawing(), PEN, 99, seen);
 }

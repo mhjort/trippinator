@@ -1,6 +1,6 @@
 // Still pictures and a few facts, so that an agent can see what the person drew.
 import { mod, type Stroke } from "./geometry.ts";
-import { lensAt } from "./gate.ts";
+import { lensSeen } from "./gate.ts";
 import { drawPage, drawStrokes, drawWorld, palette, type Pen } from "./render.ts";
 import type { Part } from "./rig.ts";
 import { frame, LOOP, PEN, type World, ZONE } from "./world.ts";
@@ -28,7 +28,7 @@ export function summary(w: World) {
     },
     goal: w.goal,
     problem: w.problem && !w.problem.solved ? w.problem.text : null,
-    things: w.props.slice(-8).map((o) => `${o.id}: ${o === w.problem?.prop && !w.problem.solved ? "the problem" : `by ${o.by ?? "an idea"}`}, ${Math.round(o.w)}x${Math.round(o.h)}${o.body ? `, moves as ${o.body.form}` : ""}`),
+    things: w.props.slice(-8).map((o) => `${o.id}: ${o === w.problem?.prop && !w.problem.solved ? "the problem" : `by ${o.by ?? "an idea"}`}, ${Math.round(o.w)}x${Math.round(o.h)}${o.body ? `, moves as ${o.body.form}` : ""}${w.roams ? `, ${(o.z ?? 0) < -280 ? "far back" : (o.z ?? 0) > -110 ? "near" : "further back"}` : ""}`),
     switched_on: [...w.on],
     on_offer: w.offer?.pitch(w) ?? null,
     page: `${w.at + 1} of ${w.pages.length}`,
@@ -52,7 +52,7 @@ export function drawPicture(g: Pen, world: World, view: View) {
   }
   if (view === "closer") {
     // What is under the magnifying glass, with a little around it.
-    const [x, y] = w.lens ? lensAt(w, w.lens) : [w.W / 2, w.H / 2], k = W / ((w.lens?.r ?? w.H / 3) * 3);
+    const [x, y] = w.lens ? lensSeen(w, w.lens) : [w.W / 2, w.H / 2], k = W / ((w.lens?.r ?? w.H / 3) * 3);
     g.scale(k, k);
     g.translate(W / 2 / k - x, W / 2 / k - y);
     return drawPage(g, w);

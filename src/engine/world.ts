@@ -1,4 +1,6 @@
 import { box, dist, inside, length, mod, type Point, seeded, type Stroke, through } from "./geometry.ts";
+import { beside, seenAt, sides } from "./depth.ts";
+import { apart, reached, scatter, settleIn, tread } from "./roam.ts";
 import { type Act, birth, type Hero, posed, potato } from "./hero.ts";
 import { type Idea, IDEAS } from "./ideas.ts";
 import { fillAt, filled, mirrored, smooth, taper, touched } from "./paint.ts";
@@ -29,7 +31,7 @@ export type Input =
   | { type: "undo" }
   | { type: "redo" }
   /** `roll`: a round character is a ball. Older logs do not have it. */
-  | { type: "go"; roll?: boolean; forms?: boolean; lively?: boolean; acts?: boolean; company?: boolean }
+  | { type: "go"; roll?: boolean; forms?: boolean; lively?: boolean; acts?: boolean; company?: boolean; roams?: boolean }
   /** The person has finished drawing: no need to wait for one more stroke. */
   | { type: "done" }
   /** What the drawing is: a car, a ship, a bird. */
@@ -57,7 +59,7 @@ export type Input =
   | { type: "move_hero"; move: Act | "jump" | "turn" }
   | { type: "emote"; emote: Emote }
   /** Points run from 0 to 100, with 100 at the ground. */
-  | { type: "drop"; strokes: Stroke[]; size: number; where: "ahead" | "behind"; count?: number; treasure?: boolean; form?: Form }
+  | { type: "drop"; strokes: Stroke[]; size: number; where: "ahead" | "behind"; count?: number; treasure?: boolean; form?: Form; depth?: "near" | "far" }
   /** Strokes are numbered from 1, as in the labelled picture. */
   | { type: "fix_rig"; changes: { stroke: number; part: Part }[] }
   /** New lines on the character. Points are percentages of the character picture. */
@@ -146,8 +148,11 @@ export interface Prop {
   owner?: string;
   /** It lives: its body, where it wants to be beside the character, where it was and how fast it is. See life.ts. */
   body?: Hero;
-  plan?: { off: number; until: number; go: boolean; pan: number };
+  plan?: { off: number; until: number; go: boolean; pan: number; z?: number };
   was?: number;
+  wasZ?: number;
+  /** How far back it stands on a popped-up page, below 0. */
+  z?: number;
   speed?: number;
   /** When the character may stop for it again, and whether they have talked. */
   due?: number;
@@ -163,6 +168,7 @@ interface Drawn {
   by?: "human" | "agent";
   form?: Form;
   problem?: Pick<Problem, "text" | "tries">;
+  z?: number;
 }
 
 export interface Tip {
@@ -187,7 +193,7 @@ export function frame(strokes: Stroke[], size: number) {
 /** What belongs to a page and stays behind when it is turned. The rest, such as the character's looks, is shared. */
 const LEAF = [
   "hero", "props", "drawn", "pan", "grow", "emote", "mood", "ideas", "on", "accepted", "refused", "nextOffer",
-  "mate", "trail", "egg", "bird", "cloud", "hopAt", "storm", "nextStorm", "problem", "answer", "style", "physics", "deep", "pop",
+  "mate", "trail", "egg", "bird", "cloud", "hopAt", "storm", "nextStorm", "problem", "answer", "style", "physics", "deep", "pop", "stroll",
 ] as const;
 
 export const PEN = 6;
@@ -297,6 +303,11 @@ export class World {
   /** The page has popped up, and when it did, or when it went flat again. Null: it was always flat. See depth.ts. */
   deep = false;
   pop: number | null = null;
+  /** On a popped-up page one walks about in the depth, too, and nothing lands beyond the edges. Not in old logs. See roam.ts. */
+  wide = false;
+  /** Where the character is going there, and how far back the person is drawing. */
+  stroll: { z: number; until: number } | null = null;
+  desk: number | null = null;
   /** What it has stopped for, and what it carries. See beats.ts. */
   beat: Beat | null = null;
   carried: { thing: Prop; until: number } | null = null;
@@ -372,6 +383,9 @@ export class World {
     return mod(x + (LOOP - this.W) / 2, LOOP) - (LOOP - this.W) / 2;
   }
   /** Is the hero up and is nothing being drawn? */
+  get roams() {
+    return this.wide && this.deep && !this.physics;
+  }
   private get flowing() {
     return this.hero?.state === "live" && !this.current && !this.pending.length;
   }
@@ -399,6 +413,7 @@ export class World {
         this.lively = !!i.lively;
         this.acts = !!i.acts;
         this.company = !!i.company;
+        this.wide = !!i.roams;
         this.breathe = this.T + 4;
         this.restAt = 0;
         if (i.roll && this.hero && isRound(this.hero)) this.physics = true;
@@ -582,14 +597,30 @@ export class World {
     if (this.mode !== "live" || on === this.deep) return;
     this.deep = on;
     this.pop = this.T + (this.calm ? 0 : wait);
+    this.stroll = null;
+    if (this.roams) scatter(this);
   }
   /** On a popped-up page nobody is mirrored. They turn around. */
   private turnBodies(dt: number) {
     for (const h of [this.hero, this.mate, ...this.props.map((o) => o.body)])
       if (h) {
-        const to = h.face < 0 ? Math.PI : 0;
+        const away = h.away ?? 0, to = h.face < 0 ? Math.PI - away : away;
         h.yaw = h.yaw === undefined ? to : h.yaw + (to - h.yaw) * Math.min(1, dt * 9);
       }
+  }
+  /** What is the same for everybody in the depth, also on a page where one cannot walk about. */
+  private stepDepth(dt: number) {
+    if (this.desk !== null && !this.current && !this.pending.length) this.desk = null;
+    if (this.hero) this.hero.away = 0;
+    if (this.mate && this.hero) this.mate.z = (this.mate.z ?? 0) + ((this.hero.z ?? 0) - 30 - (this.mate.z ?? 0)) * Math.min(1, dt * 2);
+    if (this.roams) return;
+    // A ball and its ramps are all in one plane.
+    if (this.physics) for (const o of [this.hero, ...this.props]) if (o?.z) o.z *= Math.exp(-dt * 4);
+    // On a flat page one cannot stand beyond the edge.
+    if (this.scene) for (const o of this.props) if (!o.held && !o.vy) {
+      const [l, r] = sides(this, o), edge = Math.min(o.w / 2, this.W / 2);
+      if (o !== this.answer?.thing && o !== this.problem?.prop) o.x = Math.max(l + edge - o.w * 0.4, Math.min(r - edge + o.w * 0.4, o.x));
+    }
   }
   private setStyle(style: Style) {
     if (this.mode === "draw" || style === this.style) return;
@@ -645,7 +676,7 @@ export class World {
       this.refused = [];
       this.nextOffer = 5;
       this.deep = false;
-      this.pop = null;
+      this.pop = this.stroll = null;
       this.place();
     }
     this.ideas.push(...waiting);
@@ -755,7 +786,7 @@ export class World {
     }
   }
 
-  private drop({ strokes, size, where, count = 1, treasure = false, form }: Extract<Input, { type: "drop" }>) {
+  private drop({ strokes, size, where, count = 1, treasure = false, form, depth }: Extract<Input, { type: "drop" }>) {
     const h = this.hero;
     if (this.mode !== "live" || !h) return;
     const k = size / 100, first = h.x + h.face * this.W * (where === "ahead" ? 0.35 : -0.25);
@@ -766,9 +797,19 @@ export class World {
       const from: Drawn = { ss, pan: this.pan, treasure, by: "agent" };
       this.drawn.push(from);
       const o = Object.assign(this.addProp(ss), { treasure, from, by: "agent" as const });
+      if (this.wide && this.scene) this.keepIn(o, n, count);
+      if (this.roams) from.z = o.z = reached(this, treasure || !!depth, depth);
       if (form && !treasure) this.enliven(o, form);
     }
     if (treasure && this.goal) this.goal.total += count;
+  }
+
+  /** A drawn page has edges, and what lies beyond them would never be found. Several things share the way that is left. */
+  private keepIn(o: Prop, n: number, count: number) {
+    const h = this.hero!, edge = o.w / 2 + 10;
+    if (o.x >= edge && o.x <= this.W - edge) return;
+    const wide = this.W - edge * 2, start = (h.x - edge) / wide, u = mod(start + (n + 1) / (count + 1), 1);
+    o.x = edge + wide * u;
   }
 
   /** The character as it is now: the person's strokes and the agent's, with their numbers. */
@@ -832,7 +873,7 @@ export class World {
     const h = this.hero;
     if (this.mode !== "live" || h?.state !== "live" || this.away) return;
     for (const o of this.props) {
-      if (!o.treasure || o.vy || Math.abs(o.x - h.x) > (h.w * h.k + o.w) / 2 || h.y < o.y - o.h - 10) continue;
+      if (!o.treasure || o.vy || apart(this, o) || Math.abs(o.x - h.x) > (h.w * h.k + o.w) / 2 || h.y < o.y - o.h - 10) continue;
       this.props = this.props.filter((p) => p !== o);
       this.emote = { kind: "heart", since: this.T, until: this.T + 1.5 };
       if (this.origin) continue; // the replay only shows it
@@ -856,6 +897,7 @@ export class World {
     if (this.idle) this.idle.gone = true;
     this.current = { c, p: [at], ...(s && { s }), ...(w !== undefined && { w: [w] }) };
     this.pen = { smooth, mirror: this.mode === "draw" ? mirror : undefined };
+    if (this.roams && !this.pending.length) this.desk = this.hero?.z ?? 0;
     this.onHero = this.touches(at);
   }
 
@@ -943,7 +985,7 @@ export class World {
       }
     }
     for (const o of this.props.toReversed()) {
-      const f = fillAt(o.ss, [(at[0] - o.x) * (o.body?.face ?? 1), at[1] - o.y]);
+      const q = beside(this, at, o), f = fillAt(o.ss, [(q[0] - o.x) * (o.body?.face ?? 1), q[1] - o.y]);
       if (!f) continue;
       if (o.from) {
         const b = box(o.from.ss), patch = "patch" in f && { patch: f.patch.map((q): Point => [q[0] + b.cx, q[1] + b.b]) };
@@ -1022,7 +1064,7 @@ export class World {
       }
     }
     if (phase === "tap") return;
-    const gone = this.props.filter((o) => o !== this.egg?.prop && touched(lines(o.ss, linesOf(o, this.T)), path.map((q): Point => [q[0] - o.x, q[1] - o.y]), 8).length);
+    const gone = this.props.filter((o) => o !== this.egg?.prop && touched(lines(o.ss, linesOf(o, this.T)), path.map((p) => beside(this, p, o)).map((q): Point => [q[0] - o.x, q[1] - o.y]), 8).length);
     if (!gone.length) return;
     this.props = this.props.filter((o) => !gone.includes(o));
     this.drawn = this.drawn.filter((d) => !gone.some((o) => o.from === d));
@@ -1109,16 +1151,20 @@ export class World {
     return (!!this.current && this.onHero) || this.T < this.posing || this.away;
   }
 
+  /** How far back the last drawing has found its place. */
+  settledAt = 0;
   /** Strokes drawn close together in time become one object. */
   private flush() {
     this.flushAt = null;
     if (!this.pending.length) return;
-    const ss = this.pending;
+    const ss = this.roams ? settleIn(this, this.pending) : this.pending, z = this.settledAt;
     this.pending = [];
     const from: Drawn = { ss, pan: this.pan, by: "human" };
     this.drawn.push(from);
     const o = this.addProp(ss);
     Object.assign(o, { from, by: "human" });
+    if (this.roams) from.z = o.z = z;
+    this.desk = null;
     const form = this.lively ? guessLife(ss) : null;
     if (form) this.enliven(o, form);
     else if (this.physics && !this.origin) hang(o, ss);
@@ -1274,7 +1320,7 @@ export class World {
     }
     if (this.agent) this.ignoreAt = this.T + 30;
     this.offer = p;
-    const [x, y] = p.anchor(this), pitch = p.pitch(this);
+    const [x, y] = this.wide ? seenAt(this, p.anchor(this)) : p.anchor(this), pitch = p.pitch(this);
     this.tip = {
       text: pitch, yes: "Do it", no: "No", settled: false,
       at: [Math.max(136, Math.min(this.W - 136, x)), Math.max(170, Math.min(this.G - 50, y))],
@@ -1318,6 +1364,7 @@ export class World {
   step(dt: number) {
     this.T += dt;
     if (this.pop !== null) this.turnBodies(dt);
+    if (this.wide) this.stepDepth(dt);
     this.runTimers();
     if (this.turn && this.T - this.turn.since > TURN) this.turn = null;
     if (this.restyle && this.T - this.restyle.since > RESTYLE) this.restyle = null;
@@ -1380,6 +1427,7 @@ export class World {
       x: this.wrapX(b.cx + offset), y: Math.min(b.b, this.G - 1),
       w: b.w + PEN, h: b.h + PEN, vy: 1, sq: 0,
     };
+    if (this.roams) prop.z = (this.hero?.z ?? 0) - 30;
     this.props.push(prop);
     return prop;
   }
@@ -1464,6 +1512,7 @@ export class World {
       }
       o.sq *= Math.exp(-dt * 8);
       const h = this.hero;
+      if (h && this.roams && (o.held || o.follows)) o.z = o.held ? h.z : (o.z ?? 0) + ((h.z ?? 0) - 30 - (o.z ?? 0)) * Math.min(1, dt * 2);
       if (!h || !(o.held || o.follows)) {
         if (o.body) stepLife(this, o, dt);
         continue;
@@ -1555,7 +1604,8 @@ export class World {
         pace = h.v;
         h.way = (h.way ?? 0) + (pace * dt) / h.k;
       }
-      h.x += h.face * pace * dt;
+      if (this.roams && h === this.hero && !this.origin) tread(this, h, pace, dt);
+      else h.x += h.face * pace * dt;
       const bump = h.sq, s = Math.sin(h.t), hop = Math.abs(Math.sin(h.t * 0.6));
       h.bob = h.legs && h.form !== "hopper" ? Math.abs(s) * h.h * h.k * 0.035 : hop * h.h * h.k * 0.2;
       if (!h.legs || h.form === "hopper") h.sq = Math.max(h.sq, 0.16 * (1 - Math.min(1, hop * 3)));
@@ -1571,11 +1621,12 @@ export class World {
       }
       if (speed) this.meetProps(h, half);
     }
-    if ((h.x > W - half - 6 && h.face > 0) || (h.x < half + 6 && h.face < 0)) {
+    const [l, r] = sides(this, h);
+    if ((h.x > r - half - 6 && h.face > 0) || (h.x < l + half + 6 && h.face < 0)) {
       h.face *= -1;
       if (h.air) h.jx *= 0.3;
     }
-    h.x = Math.max(Math.min(half + 4, W / 2), Math.min(Math.max(W - half - 4, W / 2), h.x));
+    h.x = Math.max(Math.min(l + half + 4, W / 2), Math.min(Math.max(r - half - 4, W / 2), h.x));
   }
 
   /** Jump over the thing ahead, or turn back when it is too tall. */
@@ -1584,7 +1635,7 @@ export class World {
       if (o === this.leaving?.door || o === this.beat?.thing || o.held || o.treasure || o.vy || o.y < this.G || o.free || o.follows || (o.body && o !== this.problem?.prop) || o === this.answer?.thing || (o === this.problem?.prop && !this.problem.solved && !this.leaving)) continue;
       const gap = (o.x - h.x) * h.face - o.w / 2 - half;
       if (gap >= 14 || gap <= -half || (o.x - h.x) * h.face <= 0) continue;
-      if (o.h + 12 < (h.alt ?? 0)) continue; // it flies over that
+      if (o.h + 12 < (h.alt ?? 0) || apart(this, o)) continue; // it flies over that, or walks past it
       if (o.h > this.H * 0.38 && !this.answer && !this.leaving) {
         h.face *= -1;
         h.sq = 0.15;
@@ -1637,6 +1688,7 @@ export class World {
       then((2600 + i * 1400) / 1000, () => {
         d.pan = this.pan;
         const o = Object.assign(this.addProp(d.ss), { treasure: d.treasure, from: d, by: d.by });
+        if (this.roams) o.z = d.z ?? -30;
         if (d.form) this.enliven(o, d.form);
         if (d.problem && d === this.drawn.findLast((e) => e.problem)) this.block(o, d.problem.text, d.problem.tries);
       }),

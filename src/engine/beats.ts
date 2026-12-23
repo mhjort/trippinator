@@ -2,6 +2,8 @@
 // Some it does by itself, so that the story gets a rhythm; the agent asks for others and writes what is said.
 import type { Point } from "./geometry.ts";
 import type { Act, Hero } from "./hero.ts";
+import { apart } from "./roam.ts";
+import { sides } from "./depth.ts";
 import type { Prop, World } from "./world.ts";
 
 export const DEEDS = ["look", "pick_up", "put_down", "push", "sit", "hug", "talk", "rest"] as const;
@@ -108,7 +110,8 @@ function ownIdea(w: World, h: Hero) {
       return;
     }
     const gap = (o.x - h.x) * h.face - o.w / 2 - half;
-    if (o.free || o.y < w.G || gap > 26 || gap < 0 || w.T < (o.due ?? 0)) continue;
+    // With room all around it, it goes over to what is near.
+    if (o.free || o.y < w.G || gap > (w.roams ? 150 : 26) || gap < 0 || apart(w, o) > 110 || w.T < (o.due ?? 0)) continue;
     return begin(w, !w.carried && o.h < tall * 0.5 && o.w < half * 2.2 ? "pick_up" : "look", o, [], true);
   }
   if (w.T > w.restAt) begin(w, "rest", null, [], true);
@@ -140,7 +143,7 @@ export function stepBeat(w: World, dt: number) {
     face();
     h.act = o!.vy ? "stand" : "walk";
     w.haste = 1.35;
-    if ((o!.vy || h.air || far > reach + 6) && t < 7) return;
+    if ((o!.vy || h.air || far > reach + 6 || apart(w, o!)) && t < 7) return;
     Object.assign(b, { phase: "do", since: w.T, side: o!.x >= h.x ? 1 : -1, from: [o!.x, o!.y] });
     return void (h.act = "stand");
   }
@@ -170,8 +173,8 @@ export function stepBeat(w: World, dt: number) {
   if (b.how === "pick_up" || b.how === "put_down") {
     const up = b.how === "pick_up", v = smooth(up ? (t - 0.55) / 0.55 : (t - 0.2) / 0.55);
     if (start && !up) {
-      const x = h.x + h.face * (half + o!.w / 2 + 8), edge = o!.w / 2 + 4;
-      b.from = [Math.max(edge, Math.min(w.W - edge, x)), w.G];
+      const x = h.x + h.face * (half + o!.w / 2 + 8), edge = o!.w / 2 + 4, [l, r] = sides(w);
+      b.from = [Math.max(l + edge, Math.min(r - edge, x)), w.G];
     }
     const [x, y] = b.from!, high = up ? v : 1 - v;
     if (up) face();
@@ -185,7 +188,7 @@ export function stepBeat(w: World, dt: number) {
   }
   if (b.how === "push") {
     // It gives up at the edge of the page.
-    const next = h.x + b.side * (half + o!.w / 2 - 4), edge = !!w.scene && (next > w.W - o!.w / 2 - 6 || next < o!.w / 2 + 6);
+    const next = h.x + b.side * (half + o!.w / 2 - 4), [l, r] = sides(w), edge = !!w.scene && (next > r - o!.w / 2 - 6 || next < l + o!.w / 2 + 6);
     if (start) w.feel("sweat");
     Object.assign(h, { act: "walk", face: b.side, lean: b.side * 0.24, hands: "out" });
     w.haste = 0.6;
